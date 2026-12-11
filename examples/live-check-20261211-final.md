@@ -1,6 +1,6 @@
 # Live check final build, public mode, 2026-12-11T08:52:23.969Z
 
-Read only check of the final local build before publish. No API key was used or recorded. Requests were built with the public mode builders in src/api.js and the decision was computed with src/core.js. Paper inputs match the app defaults plus the Orca fee preset and an asymmetric concentrated range example: capital USD 1,000, risk budget 1%, fee rate 0.30%, active share 70%, horizon 30 days, concentrated range minus 10% to plus 50%.
+Read only check of the final build, run before the 2026-12-11 publish (commit 8b6c328). Note on metadata: this check used an asymmetric concentrated range example of minus 10% to plus 50%, while the published screenshots show the default minus 25% to plus 25% range with pools loaded 2026-12-11T08:59:06.054Z. The two records describe different captures, not a contradiction. No API key was used or recorded. Requests were built with the public mode builders in src/api.js and the decision was computed with src/core.js. Paper inputs match the app defaults plus the Orca fee preset and an asymmetric concentrated range example: capital USD 1,000, risk budget 1%, fee rate 0.30%, active share 70%, horizon 30 days, concentrated range minus 10% to plus 50%.
 
 ## Calls
 
