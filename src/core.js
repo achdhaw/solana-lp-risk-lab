@@ -78,13 +78,45 @@ export function rankPools(pools, feeRate = 0.0025, activeShare = 0.7, dexById = 
     .sort((a, b) => b.qualityScore - a.qualityScore);
 }
 
-export function stressMoveForPool({ solChange7dPct, poolChange24hPct, realizedVolatilityPct }) {
-  const sol = solChange7dPct == null ? NaN : Math.abs(Number(solChange7dPct));
-  const pool = poolChange24hPct == null ? NaN : Math.abs(Number(poolChange24hPct));
-  const base = Number.isFinite(sol) ? sol * 1.5 : 30;
-  const poolStress = Number.isFinite(pool) ? pool * 2 : 0;
-  const volStress = Number.isFinite(Number(realizedVolatilityPct)) ? Number(realizedVolatilityPct) * Math.sqrt(7) * 2 : 0;
-  return -Math.min(80, Math.max(15, base, poolStress, volStress));
+export function stressMoveDetail({ solChange7dPct, poolChange24hPct, realizedVolatilityPct, solVolatilityPct, poolVolatilityPct, poolRealizedVolatilityPct, ohlcvVolatilityPct } = {}) {
+  const finiteOrNull = (v) => v == null || !Number.isFinite(Number(v)) ? null : Math.abs(Number(v));
+  const sol = finiteOrNull(solChange7dPct);
+  const pool = finiteOrNull(poolChange24hPct);
+  const solVol = finiteOrNull(solVolatilityPct ?? realizedVolatilityPct);
+  const poolVol = finiteOrNull(poolVolatilityPct ?? poolRealizedVolatilityPct ?? ohlcvVolatilityPct);
+  const volatilityPct = solVol == null && poolVol == null ? null : Math.max(solVol ?? 0, poolVol ?? 0);
+  const volatilitySource = volatilityPct == null ? null : (poolVol != null && poolVol >= (solVol ?? 0) ? "pool OHLCV close volatility" : "SOL 30d realized volatility");
+  const components = {
+    sol7dPct: sol == null ? 30 : sol * 1.5,
+    pool24hPct: pool == null ? 0 : pool * 2,
+    volatilityPct: volatilityPct == null ? 0 : volatilityPct * Math.sqrt(7) * 2,
+    floorPct: 15
+  };
+  const labels = {
+    sol7dPct: sol == null ? "conservative SOL base (SOL 7d unavailable)" : "SOL 7d move scaled by 1.5",
+    pool24hPct: "pool 24h move doubled",
+    volatilityPct: `daily volatility scaled by sqrt(7) times 2, winning volatility source: ${volatilitySource || "none"}`,
+    floorPct: "15% floor"
+  };
+  const winningKey = Object.keys(components).reduce((best, key) => components[key] > components[best] ? key : best, "floorPct");
+  const magnitudePct = Math.min(80, components[winningKey]);
+  return {
+    stressMovePct: -magnitudePct,
+    magnitudePct,
+    capped: components[winningKey] > 80,
+    winningComponent: winningKey,
+    winningLabel: labels[winningKey],
+    winningMagnitudePct: components[winningKey],
+    components,
+    volatilityPct,
+    volatilitySource,
+    solVolatilityPct: solVol,
+    poolVolatilityPct: poolVol
+  };
+}
+
+export function stressMoveForPool(input = {}) {
+  return stressMoveDetail(input).stressMovePct;
 }
 
 export function breakevenDays({ position, feeApr, movePct = -30, volumeHaircut = 0.5 }) {
@@ -132,13 +164,15 @@ export function decisionVerdict({ flags = [], reserve, feeApr, breakeven, safety
   return { label: "Paper candidate", reason: "Risk cap, reserve, and fee assumptions pass the basic screen. This is not a trade recommendation." };
 }
 
-export function decisionSummary({ poolName, position, capital, feeApr, stressMovePct, verdict, fetchedAt }) {
+export function decisionSummary({ poolName, position, capital, feeApr, stressMovePct, stressDetail, verdict, fetchedAt }) {
+  const fmtVol = (v) => v == null || !Number.isFinite(Number(v)) ? "n/a" : `${Number(v).toFixed(2)}%`;
   return [
     `Solana LP Risk Lab decision log, ${fetchedAt}`,
     `Pool: ${poolName || "Unavailable"}`,
     `Maximum paper position: USD ${Number(position || 0).toFixed(2)} of USD ${Number(capital || 0).toFixed(2)} capital.`,
     `Estimated fee APR: ${(Number(feeApr || 0) * 100).toFixed(2)}%, scenario only, not a forecast.`,
     `Stress move used for sizing: ${Number(stressMovePct || 0).toFixed(1)}%.`,
+    ...(stressDetail ? [`Stress winning component: ${stressDetail.winningLabel}. Volatility used: ${fmtVol(stressDetail.volatilityPct)} from ${stressDetail.volatilitySource || "none"} (SOL ${fmtVol(stressDetail.solVolatilityPct)}, pool OHLCV ${fmtVol(stressDetail.poolVolatilityPct)}; the larger of the two is used).`] : []),
     `Verdict: ${verdict?.label || "Unavailable"}. ${verdict?.reason || ""}`,
     "Data powered by CoinGecko. On-chain data powered by GeckoTerminal. Paper only, no wallet or transaction."
   ].join("\n");
@@ -146,8 +180,9 @@ export function decisionSummary({ poolName, position, capital, feeApr, stressMov
 
 export function scenariosToCsv(rows, meta = {}) {
   const esc = (v) => { const text = String(v ?? ""); const safe = /^[=+\-@]/.test(text) ? "'" + text : text; return `"${safe.replace(/"/g, '""')}"`; };
-  const head = ["pool_name","verdict","fetched_at","capital_usd","position_usd","fee_apr","stress_move_pct","horizon_days","move_pct","impermanent_loss","hold_value_usd","lp_value_usd","fees_usd","net_vs_hold_usd","net_vs_capital_usd","attribution"];
-  const lines = (rows || []).map((r) => [meta.poolName || "", meta.verdict?.label || meta.verdict || "", meta.fetchedAt || "", meta.capital ?? "", meta.position ?? "", meta.feeApr ?? "", meta.stressMovePct ?? "", meta.days ?? "", r.movePct, r.il, r.holdValue, r.lpValue, r.fees, r.netVsHold, r.netVsCapital, "Data powered by CoinGecko. On-chain data powered by GeckoTerminal."].map(esc).join(","));
+  const head = ["pool_name","verdict","fetched_at","capital_usd","position_usd","fee_apr","stress_move_pct","stress_winning_component","volatility_source","sol_volatility_pct","pool_volatility_pct","horizon_days","move_pct","impermanent_loss","hold_value_usd","lp_value_usd","fees_usd","net_vs_hold_usd","net_vs_capital_usd","attribution"];
+  const detail = meta.stressDetail || {};
+  const lines = (rows || []).map((r) => [meta.poolName || "", meta.verdict?.label || meta.verdict || "", meta.fetchedAt || "", meta.capital ?? "", meta.position ?? "", meta.feeApr ?? "", meta.stressMovePct ?? "", detail.winningLabel || "", detail.volatilitySource || "", detail.solVolatilityPct ?? "", detail.poolVolatilityPct ?? "", meta.days ?? "", r.movePct, r.il, r.holdValue, r.lpValue, r.fees, r.netVsHold, r.netVsCapital, "Data powered by CoinGecko. On-chain data powered by GeckoTerminal."].map(esc).join(","));
   return [head.join(","), ...lines].join("\n");
 }
 
@@ -160,19 +195,42 @@ export function realizedVolatilityPct(prices) {
   const variance = returns.reduce((a,b)=>a+(b-mean)**2,0) / Math.max(1, returns.length - 1);
   return Math.sqrt(variance) * 100;
 }
-export function ohlcvSummary(list) {
-  const rows = (list || []).filter((r) => Array.isArray(r) && r.length >= 6).sort((a, b) => Number(a[0]) - Number(b[0]));
+export function ohlcvSummary(list, now = Date.now()) {
+  const nowMs = Number(now && typeof now === "object" ? (now.now ?? now.nowMs) : now);
+  const referenceMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const timestampMs = (value) => {
+    const ts = Number(value);
+    if (!Number.isFinite(ts)) return NaN;
+    // GeckoTerminal returns Unix seconds. Accept milliseconds too, and keep
+    // small synthetic timestamps in tests on the seconds scale.
+    return ts > 1e11 ? ts : ts * 1000;
+  };
+  const allRows = (list || [])
+    .filter((r) => Array.isArray(r) && r.length >= 6 && Number.isFinite(timestampMs(r[0])))
+    .sort((a, b) => timestampMs(a[0]) - timestampMs(b[0]));
+  // A daily candle is partial until its full UTC day interval has ended.
+  // Exclude it from every average, trend, median, close change, and the
+  // pool close volatility, because its volume and close are not final.
+  const rows = allRows.filter((r) => timestampMs(r[0]) + 86400000 <= referenceMs);
+  const excludedPartialCandle = rows.length < allRows.length;
   if (!rows.length) return null;
   const volumes = rows.map((r) => Number(r[5])).filter(Number.isFinite);
   const closes = rows.map((r) => Number(r[4])).filter((v) => Number.isFinite(v) && v > 0);
+  const sortedVolumes = [...volumes].sort((a, b) => a - b);
+  const medianDailyVolume = !sortedVolumes.length ? null
+    : sortedVolumes.length % 2
+      ? sortedVolumes[Math.floor(sortedVolumes.length / 2)]
+      : (sortedVolumes[sortedVolumes.length / 2 - 1] + sortedVolumes[sortedVolumes.length / 2]) / 2;
   return {
     days: rows.length,
+    completedDays: rows.length,
+    excludedPartialCandle,
     avgDailyVolume: volumes.reduce((a,b)=>a+b,0) / Math.max(1, volumes.length),
     avg7dVolume: volumes.slice(-7).reduce((a,b)=>a+b,0) / Math.max(1, volumes.slice(-7).length),
     latestVolume: volumes.at(-1) ?? null,
     volumeTrendPct: volumes.length > 1 && volumes[0] > 0 ? (volumes.at(-1) / volumes[0] - 1) * 100 : null,
-    medianDailyVolume: volumes.length ? [...volumes].sort((a, b) => a - b)[Math.floor(volumes.length / 2)] : null,
-    volumeTrend7v7Pct: (() => { const last7 = volumes.slice(-7); const prev7 = volumes.slice(-14, -7); if (!last7.length || !prev7.length) return null; const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length; return avg(prev7) > 0 ? (avg(last7) / avg(prev7) - 1) * 100 : null; })(),
+    medianDailyVolume,
+    volumeTrend7v7Pct: (() => { const last7 = volumes.slice(-7); const prev7 = volumes.slice(-14, -7); if (last7.length < 7 || prev7.length < 7) return null; const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length; return avg(prev7) > 0 ? (avg(last7) / avg(prev7) - 1) * 100 : null; })(),
     closeChangePct: closes.length > 1 ? (closes.at(-1) / closes[0] - 1) * 100 : null,
     closeVolatilityPct: realizedVolatilityPct(closes)
   };

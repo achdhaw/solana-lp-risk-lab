@@ -6,7 +6,7 @@
 <header><div><p class="eyebrow">Long Tail Trading track</p><h1>Solana LP Risk Lab</h1>
 <p class="sub">Size a Solana liquidity position from live pool data, then see impermanent loss, fee sensitivity, slippage, and a hard risk cap before any wallet action.</p></div>
 <button id="refresh">Load live Solana pools</button></header>
-<section class="keybar"><label>CoinGecko Pro API key, optional<input id="apiKey" type="password" autocomplete="off" placeholder="Leave empty for public mode"></label><button id="applyKey" class="secondary">Use Pro endpoints</button><button id="clearKey" class="secondary">Clear key</button><span id="keyStatus">Public mode, no key</span><small>A key you paste here stays in tab memory only. It is sent only to CoinGecko as a header, never stored, exported, or put in a URL. Never paste a key you do not own.</small></section>
+<details class="keydetails"><summary>Optional CoinGecko Pro key: <span id="keyStatus">Public mode, no key</span></summary><section class="keybar"><label>CoinGecko Pro API key, optional<input id="apiKey" type="password" autocomplete="off" placeholder="Leave empty for public mode"></label><button id="applyKey" class="secondary">Use Pro endpoints</button><button id="clearKey" class="secondary">Clear key</button><small>A key you paste here stays in tab memory only. It is sent only to CoinGecko as a header, never stored, exported, or put in a URL. Never paste a key you do not own.</small></section></details>
 <main>
 <section class="status"><div><span>Status</span><strong id="status">Loading GeckoTerminal and CoinGecko</strong></div>
 <div><span>SOL reference</span><strong id="sol">Not loaded</strong></div><div><span>Execution</span><strong>Paper only, no wallet</strong></div></section>
