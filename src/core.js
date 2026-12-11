@@ -171,7 +171,7 @@ export function decisionVerdict({ flags = [], reserve, feeApr, breakeven, safety
   return { label: "Paper candidate", reason: "Risk cap, reserve, and fee assumptions pass the basic screen. This is not a trade recommendation." };
 }
 
-export function decisionSummary({ poolName, position, capital, feeApr, stressMovePct, stressDetail, verdict, fetchedAt, medianFee, concentrated, conservativeBreakevenDays, sourceStatus, dataMode }) {
+export function decisionSummary({ poolName, position, capital, feeApr, stressMovePct, stressDetail, verdict, fetchedAt, medianFee, concentrated, conservativeBreakevenDays, sourceStatus, dataMode, historicalValidation }) {
   const fmtVol = (v) => v == null || !Number.isFinite(Number(v)) ? "n/a" : `${Number(v).toFixed(2)}%`;
   const fmtApr = (v) => v == null || !Number.isFinite(Number(v)) ? "n/a" : `${(Number(v) * 100).toFixed(2)}%`;
   const rangeText = concentrated
@@ -190,6 +190,7 @@ export function decisionSummary({ poolName, position, capital, feeApr, stressMov
     `Verdict: ${verdict?.label || "Unavailable"}. ${verdict?.reason || ""}`,
     ...(medianFee ? [`Median OHLCV fee APR check: ${fmtApr(medianFee.medianFeeApr)} from median daily volume over ${medianFee.completedDays ?? "n/a"} completed days, versus the 24h volume fee APR above. Fee APR band from daily volume quartiles: Q1 ${fmtApr(medianFee.feeAprQ1)} to Q3 ${fmtApr(medianFee.feeAprQ3)}. Conservative fee APR is the lower of median and 24h: ${fmtApr(medianFee.conservativeFeeApr)}.${Number.isFinite(conservativeBreakevenDays) ? ` Conservative breakeven versus hold after a minus 30% move at that fee APR with a 50% volume haircut: ${conservativeBreakevenDays.toFixed(1)} days.` : ""} ${medianFee.spike ? "The 24h volume looks like a spike versus the median, so the 24h fee APR is not trusted alone." : "No median versus 24h spike flag."}`] : []),
     ...(concentrated ? [`Concentrated range scenario at ${rangeText}: capital efficiency versus full range about ${concentrated.capitalEfficiency?.toFixed(2)}x, CL impermanent loss at the stress move ${concentrated.stressIl == null ? "n/a" : (concentrated.stressIl * 100).toFixed(2) + "%"}. Scenario only, range exit stops fees, and this does not confirm the pool range or bin.`] : []),
+    ...(historicalValidation ? [historicalValidationLine(historicalValidation)] : []),
     "Data powered by CoinGecko. On-chain data powered by GeckoTerminal. Paper only, no wallet or transaction."
   ].join("\n");
 }
@@ -501,4 +502,100 @@ export function tokenSafetyDetail({ accountValue, largestAccounts, supplyUiAmoun
     top10Share,
     flags
   };
+}
+
+// Limited historical validation, walk forward over completed daily OHLCV
+// candles. For each day after a lookback window, the fee estimate uses only
+// the median volume of the prior lookback days, then compares it with the
+// fee implied by that day actual volume. No future candle enters a
+// prediction. This checks whether the median fee assumption was conservative
+// in this window. It is not a profit backtest: reserve is held at the
+// current value because reserve history is not in the public payload, fee
+// tier and active share are user assumptions, and range, bin, in-range
+// share, rewards, gas, and taxes are outside the model.
+export function historicalLpValidation({ candles, reserveUsd, feeRate, activeShare = 0.7, positionUsd, lookbackDays = 7, now = Date.now() } = {}) {
+  const limits = [
+    "Reserve history is not in the public payload, so current reserve is held constant for every historical day.",
+    "Fee tier and active share are assumptions, not values read from the pool, so realized fees here are model implied, not paid fees.",
+    "Concentrated range, bin, and in-range share are not read, so a real concentrated position could earn less or stop earning after range exit.",
+    "Rewards, gas, taxes, slippage on entry and exit, and smart contract risk are excluded.",
+    "Close to close price ratio only, intraday path and volume timing inside each day are invisible."
+  ];
+  const reserve = Number(reserveUsd);
+  const position = Number(positionUsd);
+  const rate = Number(feeRate);
+  const shareActive = Number(activeShare);
+  const lookback = Math.max(3, Math.floor(Number(lookbackDays) || 7));
+  const nowMs = Number(now && typeof now === "object" ? (now.now ?? now.nowMs) : now);
+  const referenceMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const byTime = new Map();
+  for (const r of candles || []) {
+    if (!Array.isArray(r) || r.length < 6) continue;
+    const rawTs = Number(r[0]);
+    const ts = rawTs > 1e11 ? rawTs : rawTs * 1000;
+    const close = Number(r[4]);
+    const volume = Number(r[5]);
+    if (!Number.isFinite(ts) || !Number.isFinite(close) || close <= 0 || !Number.isFinite(volume) || volume < 0) continue;
+    byTime.set(ts, { ts, close, volume });
+  }
+  const rows = [...byTime.values()].sort((a, b) => a.ts - b.ts).filter((r) => r.ts + 86400000 <= referenceMs);
+  const insufficient = (reason) => ({
+    verdict: "insufficient history", reason, completedDays: rows.length, lookbackDays: lookback,
+    predictedDays: 0, medianAbsPctError: null, meanBiasPct: null, conservativeHitRate: null,
+    totalPredictedFeesUsd: null, totalRealizedFeesUsd: null, priceRatio: null,
+    impermanentLoss: null, netVsHoldUsd: null, limits
+  });
+  if (!(reserve > 0) || !(position > 0) || !(rate > 0) || !(shareActive > 0)) return insufficient("reserve, position, fee rate, and active share must be positive");
+  if (rows.length < lookback + 7) return insufficient(`need at least ${lookback + 7} completed days for ${lookback} lookback days plus 7 predicted days`);
+  const poolShare = position / (reserve + position);
+  const feeForVolume = (volume) => poolShare * volume * rate * shareActive;
+  const errors = [];
+  const biases = [];
+  let conservativeHits = 0;
+  let totalPredicted = 0;
+  let totalRealized = 0;
+  let predictedDays = 0;
+  for (let i = lookback; i < rows.length; i++) {
+    const priorVolumes = rows.slice(i - lookback, i).map((r) => r.volume);
+    const predicted = feeForVolume(quantile(priorVolumes, 0.5));
+    const realized = feeForVolume(rows[i].volume);
+    totalPredicted += predicted;
+    totalRealized += realized;
+    predictedDays += 1;
+    if (predicted * 0.5 <= realized) conservativeHits += 1;
+    if (realized > 0) {
+      errors.push(Math.abs(predicted - realized) / realized);
+      biases.push((predicted - realized) / realized);
+    }
+  }
+  const startClose = rows[lookback - 1].close;
+  const endClose = rows.at(-1).close;
+  const priceRatio = endClose / startClose;
+  const il = impermanentLoss(priceRatio);
+  const holdValue = position * (1 + priceRatio) / 2;
+  const lpValue = position * Math.sqrt(priceRatio);
+  const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
+  return {
+    verdict: "limited walk forward fee check, not a profit backtest",
+    reason: null,
+    completedDays: rows.length,
+    lookbackDays: lookback,
+    predictedDays,
+    medianAbsPctError: errors.length ? round(quantile(errors, 0.5) * 100, 2) : null,
+    meanBiasPct: biases.length ? round((biases.reduce((a, b) => a + b, 0) / biases.length) * 100, 2) : null,
+    conservativeHitRate: round(conservativeHits / predictedDays, 4),
+    totalPredictedFeesUsd: round(totalPredicted, 2),
+    totalRealizedFeesUsd: round(totalRealized, 2),
+    priceRatio: round(priceRatio, 6),
+    impermanentLoss: il == null ? null : round(il, 6),
+    netVsHoldUsd: round(lpValue + totalRealized - holdValue, 2),
+    limits
+  };
+}
+export function historicalValidationLine(validation) {
+  if (!validation) return "Historical validation: unavailable.";
+  if (validation.verdict === "insufficient history") {
+    return `Historical validation: insufficient history (${validation.completedDays} completed days, ${validation.reason}). No backtest claim is made.`;
+  }
+  return `Historical validation, limited walk forward fee check over ${validation.predictedDays} predicted days after ${validation.lookbackDays} lookback days: median absolute fee error ${validation.medianAbsPctError}%, mean bias ${validation.meanBiasPct}%, conservative estimate at or below realized on ${Math.round(validation.conservativeHitRate * 100)}% of days, model implied fees USD ${validation.totalRealizedFeesUsd} versus predicted USD ${validation.totalPredictedFeesUsd}, price ratio ${validation.priceRatio}, IL ${validation.impermanentLoss == null ? "n/a" : (validation.impermanentLoss * 100).toFixed(2) + "%"}, net versus hold USD ${validation.netVsHoldUsd}. Reserve held at current value, fee tier and active share assumed, range and rewards excluded. Not a profit backtest and not a forecast.`;
 }
