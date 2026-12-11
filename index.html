@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Solana LP Risk Lab</title><meta name="description" content="Paper LP sizing from live Solana pool data with IL, fee sensitivity, and a hard risk cap.">
+<link rel="stylesheet" href="src/styles.css"></head>
+<body>
+<header><div><p class="eyebrow">Long Tail Trading track</p><h1>Solana LP Risk Lab</h1>
+<p class="sub">Size a Solana liquidity position from live pool data, then see impermanent loss, fee sensitivity, slippage, and a hard risk cap before any wallet action.</p></div>
+<button id="refresh">Load live Solana pools</button></header>
+<section class="keybar"><label>CoinGecko Pro API key, optional<input id="apiKey" type="password" autocomplete="off" placeholder="Leave empty for public mode"></label><button id="applyKey" class="secondary">Use Pro endpoints</button><button id="clearKey" class="secondary">Clear key</button><span id="keyStatus">Public mode, no key</span><small>A key you paste here stays in tab memory only. It is sent only to CoinGecko as a header, never stored, exported, or put in a URL. Never paste a key you do not own.</small></section>
+<main>
+<section class="status"><div><span>Status</span><strong id="status">Loading GeckoTerminal and CoinGecko</strong></div>
+<div><span>SOL reference</span><strong id="sol">Not loaded</strong></div><div><span>Execution</span><strong>Paper only, no wallet</strong></div></section>
+<section class="grid">
+<article class="card"><h2>1. Choose a live pool</h2>
+<label>Search pools<input id="poolSearch" type="search" placeholder="Token, DEX, or pool name"></label>
+<label>Solana pool<select id="pool"></select></label><label>Pool address or token mint lookup<input id="lookup" type="text" placeholder="Paste Solana pool address or token mint"></label><button id="lookupBtn" class="secondary">Lookup pool</button><div id="poolFacts" class="facts"></div><div id="historyFacts" class="facts"></div></article>
+<article class="card"><h2>2. Set risk limits</h2>
+<label>Capital USD<input id="capital" type="number" value="1000" min="1"></label>
+<label>Risk budget %<input id="risk" type="number" value="1" min="0.1" step="0.1"></label>
+<label>Fee rate %<input id="fee" type="number" value="0.25" min="0" step="0.01"></label>
+<label>Active range share %<input id="active" type="number" value="70" min="1" max="100"></label>
+<label>Horizon days<input id="days" type="number" value="30" min="1"></label>
+<button id="calculate">Calculate decision log</button>
+<div class="actions"><button id="copyLog" class="secondary">Copy log</button><button id="exportJson" class="secondary">Export JSON</button><button id="exportCsv" class="secondary">Export CSV</button></div></article>
+<article class="card wide"><h2>Decision log</h2><div id="verdict" class="verdict">Load a pool to calculate.</div>
+<div id="decision" class="decision"></div><div id="chart" aria-label="Net versus hold chart"></div>
+<div class="tablewrap"><table><thead><tr><th>Price move</th><th>IL</th><th>Hold value</th><th>LP value</th><th>Fees est.</th><th>Net vs hold</th><th>Net vs capital</th></tr></thead>
+<tbody id="scenarios"></tbody></table></div></article>
+<article class="card wide"><h2>Pool comparison</h2><p class="muted">Quality score combines reserve scale, turnover activity, and 24h stability. It is a screen, not a ranking of expected return.</p>
+<div class="tablewrap"><table><thead><tr><th>Pool</th><th>DEX</th><th>Quality</th><th>Reserve USD</th><th>Turnover</th><th>Fee APR est.</th><th>Change 24h</th></tr></thead>
+<tbody id="compare"></tbody></table></div></article>
+<article class="card"><h2>Evidence and limits</h2><ul id="evidence"></ul><h3>Saved paper decisions</h3><ul id="history"></ul></article>
+</section></main>
+<footer>Data powered by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko</a>. On-chain data powered by <a href="https://www.geckoterminal.com" target="_blank" rel="noreferrer">GeckoTerminal</a>. Estimates are scenarios, not promises. No trade, wallet connection, or transaction is performed.</footer>
+<script type="module" src="src/app.js"></script></body></html>
