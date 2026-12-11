@@ -25,4 +25,4 @@ const validation = historicalLpValidation({
 console.log("Illustrative fixture only, not pool data and not a backtest result for any real pool.");
 console.log(historicalValidationLine(validation));
 console.log(JSON.stringify(validation, null, 2));
-console.log("Recorded local history check: examples/live-check-20261211-final.md stores OHLCV aggregates for one pool, not the daily candle series, so no real walk forward number is claimed from local files. The live app computes it from fetched completed candles.");
+console.log("Recorded real data check: examples/recorded-validation-20261211.md reports the same walk forward over recorded CoinGecko onchain OHLCV for 3 pools fetched 2026-12-11. Quote that file for real data, never this fixture.");
