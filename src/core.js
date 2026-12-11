@@ -189,7 +189,7 @@ export function decisionSummary({ poolName, position, capital, feeApr, stressMov
     ...(stressDetail ? [`Stress winning component: ${stressDetail.winningLabel}. Volatility used: ${fmtVol(stressDetail.volatilityPct)} from ${stressDetail.volatilitySource || "none"} (SOL ${fmtVol(stressDetail.solVolatilityPct)}, pool OHLCV ${fmtVol(stressDetail.poolVolatilityPct)}; the larger of the two is used).`] : []),
     `Verdict: ${verdict?.label || "Unavailable"}. ${verdict?.reason || ""}`,
     ...(medianFee ? [`Median OHLCV fee APR check: ${fmtApr(medianFee.medianFeeApr)} from median daily volume over ${medianFee.completedDays ?? "n/a"} completed days, versus the 24h volume fee APR above. Fee APR band from daily volume quartiles: Q1 ${fmtApr(medianFee.feeAprQ1)} to Q3 ${fmtApr(medianFee.feeAprQ3)}. Conservative fee APR is the lower of median and 24h: ${fmtApr(medianFee.conservativeFeeApr)}.${Number.isFinite(conservativeBreakevenDays) ? ` Conservative breakeven versus hold after a minus 30% move at that fee APR with a 50% volume haircut: ${conservativeBreakevenDays.toFixed(1)} days.` : ""} ${medianFee.spike ? "The 24h volume looks like a spike versus the median, so the 24h fee APR is not trusted alone." : "No median versus 24h spike flag."}`] : []),
-    ...(concentrated ? [`Concentrated range scenario at ${rangeText}: capital efficiency versus full range about ${concentrated.capitalEfficiency?.toFixed(2)}x, CL impermanent loss at the stress move ${concentrated.stressIl == null ? "n/a" : (concentrated.stressIl * 100).toFixed(2) + "%"}. Scenario only, range exit stops fees, and this does not confirm the pool range or bin.`] : []),
+    ...(concentrated ? [`Concentrated range scenario at ${rangeText}: capital efficiency versus full range about ${concentrated.capitalEfficiency?.toFixed(2)}x, CL impermanent loss at the stress move ${concentrated.stressIl == null ? "n/a" : (concentrated.stressIl * 100).toFixed(2) + "%"}. Scenario only, range exit stops fees, and this does not confirm the pool range or bin.${concentrated.warnings?.length ? " Warnings: " + concentrated.warnings.join(" ") : ""}`] : []),
     ...(historicalValidation ? [historicalValidationLine(historicalValidation)] : []),
     "Data powered by CoinGecko. On-chain data powered by GeckoTerminal. Paper only, no wallet or transaction."
   ].join("\n");
@@ -378,13 +378,22 @@ export function concentratedScenario({ position, feeApr, days, rangePct, rangeDo
   const stress = Number.isFinite(Number(stressMovePct))
     ? concentratedValues(1 + Number(stressMovePct) / 100, down, up)
     : null;
+  const efficiency = concentratedCapitalEfficiency(down, up);
+  // Safety bounds for the hypothetical range. A very narrow range shows a
+  // huge capital efficiency number that is easy to misread as an advantage,
+  // when it mainly means fees stop after a small move and IL is amplified.
+  const warnings = [];
+  if (efficiency != null && efficiency > 20) warnings.push(`Capital efficiency above 20x (${efficiency.toFixed(1)}x) means a very narrow range. Treat the efficiency number as a warning, not an advantage: fees stop after a small move and CL impermanent loss is amplified.`);
+  if (range.rangeDownPct + range.rangeUpPct <= 10) warnings.push("Range width is 10% or less in total. A routine daily move can exit this range, after which the position earns no fees.");
+  if (stress && !stress.inRange) warnings.push("The stress move exits this range, so needed fee APR at stress is a lower bound only and fees would stop at range exit.");
   return {
+    warnings,
     rangePct: range.rangePct,
     rangeDownPct: range.rangeDownPct,
     rangeUpPct: range.rangeUpPct,
     lower: range.lower,
     upper: range.upper,
-    capitalEfficiency: concentratedCapitalEfficiency(down, up),
+    capitalEfficiency: efficiency,
     feeAprScenario: Number.isFinite(Number(feeApr)) ? Number(feeApr) : null,
     stressIl: stress?.il ?? null,
     stressInRange: stress?.inRange ?? null,

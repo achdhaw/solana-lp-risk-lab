@@ -28,3 +28,33 @@ label{display:block;color:var(--muted);margin:14px 0}input,select{width:100%;mar
 .keydetails{border-color:var(--line);background:rgba(13,27,46,.92);color:var(--text)}
 .keybar{color:var(--text)}.keybar label{color:var(--muted)}.keybar input{background:#071525;color:var(--text);border-color:var(--line)}.keybar small{color:var(--muted)}
 :focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+
+/* Accessibility and mobile contract. Contrast pairs are checked by
+   tests/accessibility.test.js against the variables above. */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.skip-link{position:absolute;left:16px;top:-64px;z-index:10;background:var(--blue);color:#03111f;font-weight:850;padding:12px 18px;border-radius:999px}
+.skip-link:focus{top:16px}
+button,input,select,summary{min-height:44px}
+.tablewrap{max-width:100%;-webkit-overflow-scrolling:touch}
+.tablewrap:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+input[aria-invalid="true"]{border-color:var(--red);outline:2px solid var(--red);outline-offset:1px}
+#inputNote:empty{display:none}
+#lookupHint{margin:8px 0 0;font-size:14px}
+.card,.status div,.facts div,.decision div{overflow-wrap:anywhere}
+@media(max-width:480px){
+  header,main,footer{padding:16px}
+  .status div,.card{padding:16px;border-radius:18px}
+  .sub{font-size:17px}
+  .actions button{flex:1 1 140px}
+  .rangeGrid{gap:8px}
+  .verdict strong{font-size:22px}
+  table{min-width:640px}
+  th,td{padding:10px 8px}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+@media(forced-colors:active){
+  button,input,select,.card,.status div{border:1px solid CanvasText}
+  .posbar,.negbar,.bar i{forced-color-adjust:none;background:Highlight}
+}
