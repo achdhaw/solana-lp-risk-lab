@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Solana LP Risk Lab</title><meta name="description" content="Paper LP sizing from live Solana pool data with IL, fee sensitivity, and a hard risk cap.">
+<title>Solana LP Risk Lab</title><meta name="description" content="Paper LP sizing from live Solana pool data with IL, median fee APR band, asymmetric concentrated range scenario, token safety checks, and a hard risk cap.">
 <link rel="stylesheet" href="src/styles.css"></head>
 <body>
 <header><div><p class="eyebrow">Long Tail Trading track</p><h1>Solana LP Risk Lab</h1>
@@ -20,12 +20,13 @@
 <label>Fee rate %<input id="fee" type="number" value="0.25" min="0" step="0.01"></label>
 <label>Active range share %<input id="active" type="number" value="70" min="1" max="100"></label>
 <label>Horizon days<input id="days" type="number" value="30" min="1"></label>
+<div class="rangeGrid"><label>Concentrated range down %<input id="rangeDown" type="number" value="25" min="1" max="90" step="1"></label><label>Concentrated range up %<input id="rangeUp" type="number" value="25" min="1" max="300" step="1"></label></div><p class="muted">Hypothetical asymmetric range scenario. It does not read the pool range or bin.</p>
 <button id="calculate">Calculate decision log</button>
-<div class="actions"><button id="copyLog" class="secondary">Copy log</button><button id="exportJson" class="secondary">Export JSON</button><button id="exportCsv" class="secondary">Export CSV</button></div></article>
+<div class="actions"><button id="copyLog" class="secondary" disabled>Copy log</button><button id="exportJson" class="secondary" disabled>Export JSON</button><button id="exportCsv" class="secondary" disabled>Export CSV</button></div><p class="muted" id="exportStatus">Enrichment pending: copy and export unlock after pool OHLCV, volatility, and Solana RPC safety checks finish.</p></article>
 <article class="card wide"><h2>Decision log</h2><div id="verdict" class="verdict">Load a pool to calculate.</div>
 <div id="decision" class="decision"></div><div id="chart" aria-label="Net versus hold chart"></div>
 <div class="tablewrap"><table><thead><tr><th>Price move</th><th>IL</th><th>Hold value</th><th>LP value</th><th>Fees est.</th><th>Net vs hold</th><th>Net vs capital</th></tr></thead>
-<tbody id="scenarios"></tbody></table></div></article>
+<tbody id="scenarios"></tbody></table></div><div id="clPanel"></div></article>
 <article class="card wide"><h2>Pool comparison</h2><p class="muted">Quality score combines reserve scale, turnover activity, and 24h stability. It is a screen, not a ranking of expected return.</p>
 <div class="tablewrap"><table><thead><tr><th>Pool</th><th>DEX</th><th>Quality</th><th>Reserve USD</th><th>Turnover</th><th>Fee APR est.</th><th>Change 24h</th></tr></thead>
 <tbody id="compare"></tbody></table></div></article>
