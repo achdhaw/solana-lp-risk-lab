@@ -3,32 +3,33 @@
 <title>Solana LP Risk Lab</title><meta name="description" content="Paper LP sizing from live Solana pool data with IL, median fee APR band, asymmetric concentrated range scenario, token safety checks, and a hard risk cap.">
 <link rel="stylesheet" href="src/styles.css"></head>
 <body>
+<a class="skip-link" href="#main">Skip to decision tools</a>
 <header><div><p class="eyebrow">Long Tail Trading track</p><h1>Solana LP Risk Lab</h1>
 <p class="sub">Size a Solana liquidity position from live pool data, then see impermanent loss, fee sensitivity, slippage, and a hard risk cap before any wallet action.</p></div>
-<button id="refresh">Load live Solana pools</button></header>
-<details class="keydetails"><summary>Optional CoinGecko Pro key: <span id="keyStatus">Public mode, no key</span></summary><section class="keybar"><label>CoinGecko Pro API key, optional<input id="apiKey" type="password" autocomplete="off" placeholder="Leave empty for public mode"></label><button id="applyKey" class="secondary">Use Pro endpoints</button><button id="clearKey" class="secondary">Clear key</button><small>A key you paste here stays in tab memory only. It is sent only to CoinGecko as a header, never stored, exported, or put in a URL. Never paste a key you do not own.</small></section></details>
-<main>
-<section class="status"><div><span>Status</span><strong id="status">Loading GeckoTerminal and CoinGecko</strong></div>
+<button type="button" id="refresh">Load live Solana pools</button></header>
+<details class="keydetails"><summary>Optional CoinGecko Pro key: <span id="keyStatus">Public mode, no key</span></summary><section class="keybar"><label>CoinGecko Pro API key, optional<input id="apiKey" type="password" autocomplete="off" placeholder="Leave empty for public mode"></label><button type="button" id="applyKey" class="secondary">Use Pro endpoints</button><button type="button" id="clearKey" class="secondary">Clear key</button><small>A key you paste here stays in tab memory only. It is sent only to CoinGecko as a header, never stored, exported, or put in a URL. Never paste a key you do not own.</small></section></details>
+<main id="main" tabindex="-1">
+<section class="status"><div><span>Status</span><strong id="status" role="status" aria-live="polite">Loading GeckoTerminal and CoinGecko</strong></div>
 <div><span>SOL reference</span><strong id="sol">Not loaded</strong></div><div><span>Execution</span><strong>Paper only, no wallet</strong></div></section>
 <section class="grid">
 <article class="card"><h2>1. Choose a live pool</h2>
-<label>Search pools<input id="poolSearch" type="search" placeholder="Token, DEX, or pool name"></label>
-<label>Solana pool<select id="pool"></select></label><label>Pool address or token mint lookup<input id="lookup" type="text" placeholder="Paste Solana pool address or token mint"></label><button id="lookupBtn" class="secondary">Lookup pool</button><div id="poolFacts" class="facts"></div><div id="historyFacts" class="facts"></div></article>
+<label>Search pools<input id="poolSearch" type="search" autocomplete="off" placeholder="Token, DEX, or pool name"></label>
+<label>Solana pool<select id="pool"></select></label><label>Pool address or token mint lookup<input id="lookup" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="lookupHint" placeholder="Paste Solana pool address or token mint"></label><button type="button" id="lookupBtn" class="secondary">Lookup pool</button><p class="muted" id="lookupHint">Paste a pool address or token mint, then press Enter or Lookup pool.</p><div id="poolFacts" class="facts"></div><div id="historyFacts" class="facts"></div></article>
 <article class="card"><h2>2. Set risk limits</h2>
-<label>Capital USD<input id="capital" type="number" value="1000" min="1"></label>
-<label>Risk budget %<input id="risk" type="number" value="1" min="0.1" step="0.1"></label>
-<label>Fee rate %<input id="fee" type="number" value="0.25" min="0" step="0.01"></label>
-<label>Active range share %<input id="active" type="number" value="70" min="1" max="100"></label>
-<label>Horizon days<input id="days" type="number" value="30" min="1"></label>
-<div class="rangeGrid"><label>Concentrated range down %<input id="rangeDown" type="number" value="25" min="1" max="90" step="1"></label><label>Concentrated range up %<input id="rangeUp" type="number" value="25" min="1" max="300" step="1"></label></div><p class="muted">Hypothetical asymmetric range scenario. It does not read the pool range or bin.</p>
-<button id="calculate">Calculate decision log</button>
-<div class="actions"><button id="copyLog" class="secondary" disabled>Copy log</button><button id="exportJson" class="secondary" disabled>Export JSON</button><button id="exportCsv" class="secondary" disabled>Export CSV</button></div><p class="muted" id="exportStatus">Enrichment pending: copy and export unlock after pool OHLCV, volatility, and Solana RPC safety checks finish.</p></article>
-<article class="card wide"><h2>Decision log</h2><div id="verdict" class="verdict">Load a pool to calculate.</div>
-<div id="decision" class="decision"></div><div id="chart" aria-label="Net versus hold chart"></div>
-<div class="tablewrap"><table><thead><tr><th>Price move</th><th>IL</th><th>Hold value</th><th>LP value</th><th>Fees est.</th><th>Net vs hold</th><th>Net vs capital</th></tr></thead>
+<label>Capital USD<input id="capital" type="number" inputmode="decimal" aria-describedby="inputNote" value="1000" min="1"></label>
+<label>Risk budget %<input id="risk" type="number" inputmode="decimal" aria-describedby="inputNote" value="1" min="0.1" step="0.1"></label>
+<label>Fee rate %<input id="fee" type="number" inputmode="decimal" aria-describedby="inputNote" value="0.25" min="0" step="0.01"></label>
+<label>Active range share %<input id="active" type="number" inputmode="decimal" aria-describedby="inputNote" value="70" min="1" max="100"></label>
+<label>Horizon days<input id="days" type="number" inputmode="decimal" aria-describedby="inputNote" value="30" min="1"></label>
+<div class="rangeGrid"><label>Concentrated range down %<input id="rangeDown" type="number" inputmode="decimal" aria-describedby="inputNote" value="25" min="1" max="90" step="1"></label><label>Concentrated range up %<input id="rangeUp" type="number" inputmode="decimal" aria-describedby="inputNote" value="25" min="1" max="300" step="1"></label></div><p class="muted">Hypothetical asymmetric range scenario. It does not read the pool range or bin.</p>
+<p class="muted" id="inputNote" role="status" aria-live="polite"></p><button type="button" id="calculate">Calculate decision log</button>
+<div class="actions"><button type="button" id="copyLog" class="secondary" disabled>Copy log</button><button type="button" id="exportJson" class="secondary" disabled>Export JSON</button><button type="button" id="exportCsv" class="secondary" disabled>Export CSV</button></div><p class="muted" id="exportStatus" role="status" aria-live="polite">Enrichment pending: copy and export unlock after pool OHLCV, volatility, and Solana RPC safety checks finish.</p></article>
+<article class="card wide"><h2>Decision log</h2><div id="verdict" class="verdict" role="status" aria-live="polite">Load a pool to calculate.</div>
+<div id="decision" class="decision"></div><div id="chart" role="group" aria-label="Net versus hold and net versus capital by price move. The scenario table below carries the same numbers."></div>
+<div class="tablewrap" tabindex="0" role="region" aria-label="Impermanent loss scenario table, scrollable"><table><caption class="sr-only">Impermanent loss scenarios by relative price move, with net versus hold and net versus capital</caption><thead><tr><th scope="col">Price move</th><th scope="col">IL</th><th scope="col">Hold value</th><th scope="col">LP value</th><th scope="col">Fees est.</th><th scope="col">Net vs hold</th><th scope="col">Net vs capital</th></tr></thead>
 <tbody id="scenarios"></tbody></table></div><div id="clPanel"></div></article>
 <article class="card wide"><h2>Pool comparison</h2><p class="muted">Quality score combines reserve scale, turnover activity, and 24h stability. It is a screen, not a ranking of expected return.</p>
-<div class="tablewrap"><table><thead><tr><th>Pool</th><th>DEX</th><th>Quality</th><th>Reserve USD</th><th>Turnover</th><th>Fee APR est.</th><th>Change 24h</th></tr></thead>
+<div class="tablewrap" tabindex="0" role="region" aria-label="Pool comparison table, scrollable"><table><caption class="sr-only">Live Solana pool comparison with quality score breakdown</caption><thead><tr><th scope="col">Pool</th><th scope="col">DEX</th><th scope="col">Quality</th><th scope="col">Reserve USD</th><th scope="col">Turnover</th><th scope="col">Fee APR est.</th><th scope="col">Change 24h</th></tr></thead>
 <tbody id="compare"></tbody></table></div></article>
 <article class="card"><h2>Evidence and limits</h2><ul id="evidence"></ul><h3>Saved paper decisions</h3><ul id="history"></ul></article>
 </section></main>

@@ -27,5 +27,5 @@ Historical validation, limited walk forward fee check over 23 predicted days aft
     "Close to close price ratio only, intraday path and volume timing inside each day are invisible."
   ]
 }
-Recorded local history check: examples/live-check-20261211-final.md stores OHLCV aggregates for one pool, not the daily candle series, so no real walk forward number is claimed from local files. The live app computes it from fetched completed candles.
+Recorded real data check: examples/recorded-validation-20261211.md reports the same walk forward over recorded CoinGecko onchain OHLCV for 3 pools fetched 2026-12-11. Quote that file for real data, never this fixture.
 ```

@@ -14,6 +14,6 @@ CoinGecko market_chart 30d realized volatility and Solana RPC mint, freeze, and 
 
 ## Final UI video, 2026-12-11
 
-File: docs/assets/demo-video-final.mp4, 112.6 seconds, 1920x1080, H.264 plus AAC narration, burned in captions. Built locally from the final UI screenshots in docs/assets, which show live pools loaded 2026-12-11T08:59:06Z. The older demo-video.mp4 predates the final UI and is kept only as history.
+File: docs/assets/demo-video-final.mp4, 112.6 seconds, 1920x1080, H.264 plus AAC narration, burned in captions. Built locally from the 2026-12-11 screenshots before the accessibility label batch in docs/assets, which show live pools loaded 2026-12-11T08:59:06Z. The older demo-video.mp4 predates the 2026-12-11 screenshot build and is kept only as history.
 
 Narration order: 1 title, paper only and no wallet, 2 choose a live pool or lookup by address or mint, set capital and risk limits, 3 decision log verdict and maximum paper position with named stress component, 4 fee APR estimate, volume haircuts, median completed day check with quartile band, conservative breakeven, 5 hypothetical concentrated range with needed fee APR and fees stopping out of range, 6 pool comparison as a screen not a return ranking, limits, fee APR is not a forecast, not financial advice.

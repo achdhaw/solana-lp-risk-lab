@@ -12,3 +12,4 @@ jobs:
       - run: node tests/smoke.mjs
       - run: node tests/dom-smoke.mjs
       - run: node examples/historical-validation.mjs
+      - run: node examples/recorded-validation.mjs
