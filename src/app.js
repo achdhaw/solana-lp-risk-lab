@@ -1,4 +1,4 @@
-import { estimateFeeApr, impermanentLoss, maxPositionByRisk, scenarioTable, slippageEstimate, riskVerdict, poolMetrics, rankPools, stressMoveDetail, breakevenDays, feeSensitivity, decisionVerdict, decisionSummary, scenariosToCsv, realizedVolatilityPct, ohlcvSummary, feePresetForDex, tokenSafetyFlags } from "./core.js";
+import { estimateFeeApr, impermanentLoss, maxPositionByRisk, scenarioTable, slippageEstimate, riskVerdict, poolMetrics, rankPools, stressMoveDetail, breakevenDays, feeSensitivity, decisionVerdict, decisionSummary, scenariosToCsv, realizedVolatilityPct, ohlcvSummary, feePresetForDex, tokenSafetyFlags, concentratedScenario, medianFeeAprComparison, exportReadiness, applyEnrichmentDowngrade, tokenSafetyDetail } from "./core.js";
 import { coinGeckoRequest, onchainRequest, dataModeLabel } from "./api.js";
 let userKey=""; const apiMode=()=>userKey?"pro":"public";
 const $=(id)=>document.getElementById(id);
@@ -18,7 +18,10 @@ async function loadSource(key,url,headers,validate=()=>true){
     return {data:null,stale:false,error:error.message};}
 }
 function download(name,text,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500);}
+function setExportLock(){const r=exportReadiness(lastDecision); for(const id of ["copyLog","exportJson","exportCsv"]) $(id).disabled=!r.ready; $("exportStatus").textContent=r.reason; return r;}
 function selectedPool(){const v=$("pool").value; return v===""?null:pools[Number(v)];}
+const isBase58=(v)=>/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(v||""));
+function setVerdict(v){const el=$("verdict"); el.className="verdict "+(v.label==="Paper candidate"?"paper":v.label==="Avoid for now"?"avoid":"wait"); el.innerHTML=`<strong>${esc(v.label)}</strong><span>${esc(v.reason)}</span>`;}
 function applyFeePreset(){const pool=selectedPool(); const dex=dexById[pool?.relationships?.dex?.data?.id]||""; const preset=feePresetForDex(dex);  $("fee").value=preset.feeRatePct; return preset;}
 function inputs(){
   const capital=Math.max(1,Number($("capital").value)||1);
@@ -26,8 +29,10 @@ function inputs(){
   const feeRate=Math.min(10,Math.max(0,Number($("fee").value)||0))/100;
   const activeShare=Math.min(100,Math.max(1,Number($("active").value)||1))/100;
   const days=Math.min(365,Math.max(1,Number($("days").value)||1));
-  $("capital").value=capital;$("risk").value=riskBudgetPct;$("fee").value=feeRate*100;$("active").value=activeShare*100;$("days").value=days;
-  return {capital,riskBudgetPct,feeRate,activeShare,days};
+  const rangeDownPct=Math.min(90,Math.max(1,Number($("rangeDown").value)||25));
+  const rangeUpPct=Math.min(300,Math.max(1,Number($("rangeUp").value)||25));
+  $("capital").value=capital;$("risk").value=riskBudgetPct;$("fee").value=feeRate*100;$("active").value=activeShare*100;$("days").value=days;$("rangeDown").value=rangeDownPct;$("rangeUp").value=rangeUpPct;
+  return {capital,riskBudgetPct,feeRate,activeShare,days,rangeDownPct,rangeUpPct};
 }
 function renderPoolOptions(){
   const q=$("poolSearch").value.trim().toLowerCase();
@@ -56,8 +61,8 @@ function renderHistory(){
   $("history").innerHTML=history.length?history.slice(0,5).map(h=>`<li>${esc(h.fetchedAt)}: ${esc(h.poolName)}, paper position ${money(h.position)}, ${esc(h.verdict)}</li>`).join(""):"<li>No saved paper decision yet.</li>";
 }
 function calculate(save=false){
-  const pool=selectedPool(); if(!pool){lastDecision=null;$("verdict").textContent="No pool matches the current search.";$("decision").innerHTML="";$("scenarios").innerHTML="";$("chart").innerHTML="";$("poolFacts").innerHTML="";$("historyFacts").innerHTML="";return;}
-  const a=pool.attributes||{}; const {capital,riskBudgetPct,feeRate,activeShare,days}=inputs();
+  const pool=selectedPool(); if(!pool){lastDecision=null;setExportLock();$("clPanel").innerHTML="";$("verdict").textContent="No pool matches the current search.";$("decision").innerHTML="";$("scenarios").innerHTML="";$("chart").innerHTML="";$("poolFacts").innerHTML="";$("historyFacts").innerHTML="";return;}
+  const a=pool.attributes||{}; const {capital,riskBudgetPct,feeRate,activeShare,days,rangeDownPct,rangeUpPct}=inputs();
   const metrics=poolMetrics(pool,feeRate,activeShare);
   const reserve=metrics.reserve, volume24h=metrics.volume24h;
   const feeApr=estimateFeeApr({volume24h,reserve,feeRate,activeShare});
@@ -69,26 +74,28 @@ function calculate(save=false){
   const slip=slippageEstimate({tradeUsd:position/2,reserveUsd:reserve});
   const flags=riskVerdict({reserve,volume24h,position,capital,feeApr});
   const breakeven=breakevenDays({position,feeApr,movePct:-30});
+  const baseSymbol=String(tokenById[pool.relationships?.base_token?.data?.id]?.attributes?.symbol||"").toUpperCase();
+  const quoteSymbol=String(tokenById[pool.relationships?.quote_token?.data?.id]?.attributes?.symbol||"").toUpperCase();
+  const stableSymbols=new Set(["USDC","USDT","USDG","PYUSD"]);
   const pairText=String(a.name||"").toUpperCase();
-  const stablePair=/USDC|USDT|USDG|PYUSD/.test(pairText.split("/")[0])&&/USDC|USDT|USDG|PYUSD/.test(pairText.split("/")[1]||"");
+  const stablePair=(baseSymbol&&quoteSymbol)?(stableSymbols.has(baseSymbol)&&stableSymbols.has(quoteSymbol)):(/USDC|USDT|USDG|PYUSD/.test(pairText.split("/")[0])&&/USDC|USDT|USDG|PYUSD/.test(pairText.split("/")[1]||""));
   const ageHours=(Date.now()-Date.parse(a.pool_created_at))/36e5;
   const buys=Number(a.transactions?.h24?.buys||0), sells=Number(a.transactions?.h24?.sells||0);
   const imbalanceRatio=buys+sells>100?Math.abs(buys-sells)/(buys+sells):null;
-  let verdict=decisionVerdict({dexName:dexById[pool.relationships?.dex?.data?.id]||"",flags,reserve,feeApr,breakeven,stablePair,ageHours:Number.isFinite(ageHours)?ageHours:null,fdvReserveRatio:metrics.fdv&&reserve?metrics.fdv/reserve:null,imbalanceRatio});
   const dexNameForVerdict=dexById[pool.relationships?.dex?.data?.id]||"";
-  if(/orca|meteora|raydium/i.test(dexNameForVerdict) && verdict.label==="Paper candidate") verdict={label:"Wait and verify",reason:"This DEX commonly uses concentrated liquidity. The 50/50 full range model cannot confirm range, bin, or in-range share from the public payload, so verify those before trusting sizing."};
-  if(!feePresetForDex(dexNameForVerdict).known && verdict.label==="Paper candidate") verdict={label:"Wait and verify",reason:"DEX fee tier is not known from the public payload. Verify the exact fee tier before trusting fee APR."};
+  let verdict=decisionVerdict({dexName:dexNameForVerdict,flags,reserve,feeApr,breakeven,stablePair,ageHours:Number.isFinite(ageHours)?ageHours:null,fdvReserveRatio:metrics.fdv&&reserve?metrics.fdv/reserve:null,imbalanceRatio,feeTierKnown:feePresetForDex(dexNameForVerdict).known});
   const rows=scenarioTable({position,feeApr,days});
   const sensitivity=feeSensitivity({position,feeApr,days});
   const baseId=pool.relationships?.base_token?.data?.id; const token=tokenById[baseId]?.attributes||{};
+  const quoteToken=tokenById[pool.relationships?.quote_token?.data?.id]?.attributes||{};
   const dex=dexById[pool.relationships?.dex?.data?.id]||"Solana DEX";
   const feePreset=feePresetForDex(dex);
   $("poolFacts").innerHTML=[
-    `<div><strong>${esc(String(a.name||"Unnamed pool").replace(/\s+/g," "))}</strong><br>${esc(dex)} on Solana<br>${a.address?`<a href="https://www.geckoterminal.com/solana/pools/${esc(a.address)}" target="_blank" rel="noreferrer">GeckoTerminal pool</a> · <a href="https://solscan.io/account/${esc(a.address)}" target="_blank" rel="noreferrer">Solscan pool</a>`:"Pool address unavailable"}${token.address?`<br><a href="https://solscan.io/token/${esc(token.address)}" target="_blank" rel="noreferrer">Solscan base token ${esc(token.symbol||"")}</a>`:""}</div>`,
+    `<div><strong>${esc(String(a.name||"Unnamed pool").replace(/\s+/g," "))}</strong><br>${esc(dex)} on Solana<br>${isBase58(a.address)?`<a href="https://www.geckoterminal.com/solana/pools/${esc(a.address)}" target="_blank" rel="noreferrer">GeckoTerminal pool</a> · <a href="https://solscan.io/account/${esc(a.address)}" target="_blank" rel="noreferrer">Solscan pool</a>`:"Pool address unavailable"}${isBase58(token.address)?`<br><a href="https://solscan.io/token/${esc(token.address)}" target="_blank" rel="noreferrer">Solscan base token ${esc(token.symbol||"")}</a>`:""}${isBase58(quoteToken.address)?`<br><a href="https://solscan.io/token/${esc(quoteToken.address)}" target="_blank" rel="noreferrer">Solscan quote token ${esc(quoteToken.symbol||"")}</a>`:""}</div>`,
     `<div>Reserve <strong>${money(reserve)}</strong><br>Volume 24h <strong>${money(volume24h)}</strong><br>Turnover <strong>${metrics.turnover==null?"n/a":metrics.turnover.toFixed(2)+"x"}</strong><br>Change 24h <strong>${metrics.change24h==null?"n/a":metrics.change24h.toFixed(2)+"%"}</strong></div>`,
     `<div>Transactions 24h <strong>${metrics.txns24h}</strong><br>FDV <strong>${money(metrics.fdv)}</strong><br>Market cap <strong>${money(metrics.marketCap)}</strong></div>`
   ].join("");
-  $("verdict").innerHTML=`<strong>${esc(verdict.label)}</strong><span>${esc(verdict.reason)}</span>`;
+  setVerdict(verdict);
   $("decision").innerHTML=[
     `<div>Maximum paper position<br><strong>${money(position)}</strong><br>${pct(position/capital)} of capital under a ${stressMovePct.toFixed(1)}% stress move. Winning stress component: <strong>${esc(stressDetail.winningLabel)}</strong>. Stress uses the largest of SOL 7d move scaled by 1.5, pool 24h move doubled, and daily volatility scaled by sqrt(7) times 2, floored at 15% and capped at 80%. Daily volatility used is the larger of SOL 30d realized volatility (${stressDetail.solVolatilityPct==null?"n/a":stressDetail.solVolatilityPct.toFixed(2)+"%"}) and this pool OHLCV close volatility from completed daily candles (${stressDetail.poolVolatilityPct==null?"pending or n/a":stressDetail.poolVolatilityPct.toFixed(2)+"%"}), so the winning volatility source is ${esc(stressDetail.volatilitySource||"none yet")}.</div>`,
     `<div>Estimated fee APR <strong>${pct(feeApr)}</strong><br>Assumes current 24h volume repeats, selected fee rate, and ${pct(activeShare)} active share. DEX fee preset check: ${esc(feePreset.label)} at ${feePreset.feeRatePct}%. Fee sensitivity over ${days} days: ${sensitivity.map(s=>`${s.haircut*100}% volume haircut = ${money(s.fees)}`).join("; ")}.</div>`,
@@ -97,16 +104,21 @@ function calculate(save=false){
   ].join("");
   $("scenarios").innerHTML=rows.map(r=>`<tr><td>${r.movePct>0?"+":""}${r.movePct}%</td><td>${pct(r.il)}</td><td>${money(r.holdValue)}</td><td>${money(r.lpValue)}</td><td>${money(r.fees)}</td><td class="${r.netVsHold>=0?"pos":"neg"}">${money(r.netVsHold)}</td><td class="${r.netVsCapital>=0?"pos":"neg"}">${money(r.netVsCapital)}</td></tr>`).join("");
   renderChart(rows); renderCompare(feeRate,activeShare);
+  const concentrated=concentratedScenario({position,feeApr,days,rangeDownPct,rangeUpPct,stressMovePct});
+  $("clPanel").innerHTML=concentrated?`<h3>Concentrated range scenario, minus ${rangeDownPct}% to plus ${rangeUpPct}% (hypothetical range you pick)</h3><p class="muted">Capital efficiency versus full range about ${concentrated.capitalEfficiency.toFixed(2)}x at entry. Needed fee APR is the APR that would offset CL loss versus hold over ${days} days if the position stays in range and earns the whole horizon. Out of range rows are a lower bound only, because fees stop after range exit. Compare needed fee APR with the 24h and median fee APR scenarios. This does not read the pool range, bin, or tick, and it does not upgrade the verdict.</p><div class="tablewrap"><table><thead><tr><th>Price move</th><th>In range</th><th>Full range IL</th><th>CL IL</th><th>CL LP value</th><th>Loss vs hold</th><th>Needed fee APR</th></tr></thead><tbody>${concentrated.rows.map(r=>`<tr><td>${r.movePct>0?"+":""}${r.movePct}%</td><td>${r.inRange?"yes":"no, fees stopped"}</td><td>${pct(r.ilFull)}</td><td class="neg">${pct(r.ilCl)}</td><td>${money(r.lpValue)}</td><td>${money(r.lossVsHold)}</td><td>${pct(r.neededFeeApr)}</td></tr>`).join("")}</tbody></table></div>`:"";
   $("evidence").innerHTML=[
     `Solana pool data fetched ${fetchedAt}. Data mode: ${dataModeLabel(apiMode())}. Source status: ${sourceNotes || "live check pending"}.`,
     solMarket?`CoinGecko SOL price ${money(solMarket.current_price)}, 24h ${Number.isFinite(Number(solMarket.price_change_percentage_24h))?Number(solMarket.price_change_percentage_24h).toFixed(2)+"%":"n/a"}, 7d ${Number.isFinite(Number(solMarket.price_change_percentage_7d_in_currency))?Number(solMarket.price_change_percentage_7d_in_currency).toFixed(2)+"%":"n/a"}.`:"CoinGecko SOL source unavailable, stress uses a conservative 30% base, pool move, and the 15% floor.",
-    "IL uses the standard 50/50 constant product formula.",
-    "Fee APR extrapolates one day of volume. Sensitivity rows haircut volume by 50% and 75%.",
+    "IL uses the standard 50/50 constant product formula. Position sizing caps the modeled stress loss rate, about half the stress move plus IL at stress, inside the risk budget.",
+    "Fee APR extrapolates one day of volume. Sensitivity rows haircut volume by 50% and 75%. Scenario fees shrink by 1 divided by (1 plus the absolute price move), so a 50% move keeps two thirds of the fee estimate.",
+    "Median fee APR uses completed daily OHLCV candles only, with a Q1 to Q3 band from daily volume quartiles at the same fee rate, active share, and current reserve. Reserve history is not in the payload, so the band is a volume uncertainty band, not a full history reconstruction.",
     "Concentrated liquidity range, emissions, gas, taxes, token risk, and smart contract risk are outside the model. For Orca Whirlpool, Meteora DLMM, and Raydium CLMM pools, verify range, bin, exact fee tier, and in-range share separately before trusting this 50/50 estimate.",
     "Paper only. No wallet, swap, LP deposit, or transaction."
   ].map(i=>`<li>${esc(i)}</li>`).join("");
-  enrichPool(pool, token);
-  lastDecision={days,feeRate,activeShare,fetchedAt,poolName:String(a.name||"Unnamed pool").replace(/\s+/g," "),poolAddress:a.address||null,dex,capital,position,feeApr,stressMovePct,stressDetail,solVolatilityPct:stressDetail.solVolatilityPct,poolVolatilityPct:stressDetail.poolVolatilityPct,verdict,flags,breakevenDays:breakeven,scenarios:rows,attribution:"Data powered by CoinGecko. On-chain data powered by GeckoTerminal.",enrichmentPending:true,sourceStatus:sourceNotes,dataMode:dataModeLabel(apiMode())};
+  const enrichPoolAddress=a.address||null;
+  enrichPool(pool, token).catch(()=>{if(lastDecision&&lastDecision.poolAddress===enrichPoolAddress){lastDecision.enrichmentPending=false;lastDecision.verdict=applyEnrichmentDowngrade(lastDecision.verdict,["Enrichment failed, so OHLCV, volatility, and RPC safety are unverified."]);setVerdict(lastDecision.verdict);setExportLock();}});
+  lastDecision={days,feeRate,activeShare,rangePct:rangeDownPct,rangeDownPct,rangeUpPct,reserve,volume24h,concentrated,fetchedAt,poolName:String(a.name||"Unnamed pool").replace(/\s+/g," "),poolAddress:a.address||null,dex,capital,position,feeApr,stressMovePct,stressDetail,solVolatilityPct:stressDetail.solVolatilityPct,poolVolatilityPct:stressDetail.poolVolatilityPct,verdict,flags,breakevenDays:breakeven,scenarios:rows,attribution:"Data powered by CoinGecko. On-chain data powered by GeckoTerminal.",enrichmentPending:true,sourceStatus:sourceNotes,dataMode:dataModeLabel(apiMode())};
+  setExportLock();
   if(save){
     let history=[]; try{history=JSON.parse(localStorage.getItem("lp-risk-history")||"[]");}catch{}
     history.unshift({fetchedAt,poolName:lastDecision.poolName,position,verdict:verdict.label});
@@ -114,10 +126,13 @@ function calculate(save=false){
     renderHistory();
   }
 }
-async function rpc(method,params){
+async function rpc(method,params,attempt=0){
   const controller=new AbortController(); const timer=setTimeout(()=>controller.abort(),10000);
   try{const r=await fetch("https://api.mainnet-beta.solana.com",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:controller.signal});
-  if(!r.ok) throw new Error(`RPC HTTP ${r.status}`); const data=await r.json(); if(data.error) throw new Error(data.error.message||"RPC error"); return data;}
+  if(r.status===429&&attempt<2){await new Promise((resolve)=>setTimeout(resolve,1500*(attempt+1))); return rpc(method,params,attempt+1);}
+  if(!r.ok) throw new Error(`RPC HTTP ${r.status}`); const data=await r.json();
+  if(data.error&&/too many requests/i.test(data.error.message||"")&&attempt<2){await new Promise((resolve)=>setTimeout(resolve,1500*(attempt+1))); return rpc(method,params,attempt+1);}
+  if(data.error) throw new Error(data.error.message||"RPC error"); return data;}
   finally{clearTimeout(timer);}
 }
 function applyEnrichmentVerdict(enrichment){
@@ -127,13 +142,23 @@ function applyEnrichmentVerdict(enrichment){
   const poolVolChanged=enrichment.poolAddress!=null&&(poolVolatilityFor!==enrichment.poolAddress||poolVolatility!==enrichment.poolVolatilityPct);
   if(enrichment.poolAddress!=null){poolVolatilityFor=enrichment.poolAddress;poolVolatility=enrichment.poolVolatilityPct??null;}
   lastDecision.enrichment=enrichment; lastDecision.enrichmentPending=false;
+  const medianFee=medianFeeAprComparison({medianDailyVolume:enrichment.ohlcv?.medianDailyVolume,volumeQ1:enrichment.ohlcv?.volumeQ1,volumeQ3:enrichment.ohlcv?.volumeQ3,volume24h:lastDecision.volume24h,reserve:lastDecision.reserve,feeRate:lastDecision.feeRate,activeShare:lastDecision.activeShare,completedDays:enrichment.ohlcv?.completedDays});
+  const conservativeBreakeven=breakevenDays({position:lastDecision.position,feeApr:medianFee.conservativeFeeApr,movePct:-30});
+  lastDecision.conservativeBreakevenDays=conservativeBreakeven;
+  lastDecision.medianFee=medianFee;
+  document.getElementById("medianFeeNote")?.remove();
+  if(medianFee.medianFeeApr!=null){const note=document.createElement("div");note.id="medianFeeNote";note.innerHTML=`Median OHLCV fee APR check <strong>${pct(medianFee.medianFeeApr)}</strong><br>Median daily volume ${money(medianFee.medianDailyVolume)} over ${medianFee.completedDays} completed days, same fee rate, active share, and reserve as the 24h fee APR (${pct(medianFee.feeApr24h)}). Daily volume quartile band: Q1 fee APR ${pct(medianFee.feeAprQ1)} to Q3 fee APR ${pct(medianFee.feeAprQ3)}. Conservative fee APR is the lower of median and 24h: ${pct(medianFee.conservativeFeeApr)}. Conservative breakeven versus hold after a minus 30% move, 50% volume haircut: ${Number.isFinite(conservativeBreakeven)?conservativeBreakeven.toFixed(1)+" days":"not modeled"}.${medianFee.spike?" The 24h volume is more than 2x the median, so treat the 24h fee APR as a spike scenario.":""}`;$("decision").appendChild(note);}
   const trend=enrichment.ohlcv?.volumeTrend7v7Pct ?? enrichment.ohlcv?.volumeTrendPct;
-  if(enrichment.safetyFlags?.length||enrichment.safetyUnavailable||(Number.isFinite(trend)&&trend<-60)){
-    const reason=enrichment.safetyFlags?.length?`Token safety flags from Solana RPC: ${enrichment.safetyFlags.join(", ")}.`:(enrichment.safetyUnavailable?"Solana RPC token safety data is unavailable, so authority and holder concentration are unverified.":"Pool OHLCV volume has fallen more than 60% on a 7 day average versus prior 7 day average basis.");
-    lastDecision.verdict={label:"Wait and verify",reason};
-    $("verdict").innerHTML=`<strong>Wait and verify</strong><span>${esc(reason)}</span>`;
-  }
+  const reasons=[];
+  if(enrichment.safetyFlags?.length) reasons.push(`Token safety flags from Solana RPC: ${enrichment.safetyFlags.join(", ")}.`);
+  if(enrichment.safetyUnavailable) reasons.push("Solana RPC token safety data is unavailable, so authority and holder concentration are unverified.");
+  if(Number.isFinite(trend)&&trend<-60) reasons.push("Pool OHLCV volume has fallen more than 60% on a 7 day average versus prior 7 day average basis.");
+  if(medianFee.spike) reasons.push(`24h volume is more than 2x the median completed day volume over ${medianFee.completedDays} days. Median fee APR ${pct(medianFee.medianFeeApr)} versus 24h fee APR ${pct(medianFee.feeApr24h)}, so the fee assumption looks like a spike.`);
+  if(Number.isFinite(conservativeBreakeven)&&conservativeBreakeven>180) reasons.push(`Conservative fee APR ${pct(medianFee.conservativeFeeApr)} needs ${conservativeBreakeven.toFixed(0)} days to offset a minus 30% IL scenario with a 50% volume haircut, past the 180 day screen.`);
+  const downgraded=applyEnrichmentDowngrade(lastDecision.verdict,reasons);
+  if(downgraded!==lastDecision.verdict){lastDecision.verdict=downgraded;setVerdict(downgraded);}
   try{let history=JSON.parse(localStorage.getItem("lp-risk-history")||"[]"); const i=history.findIndex(h=>h.fetchedAt===lastDecision.fetchedAt&&h.poolName===lastDecision.poolName); if(i>=0){history[i].verdict=lastDecision.verdict.label; localStorage.setItem("lp-risk-history",JSON.stringify(history.slice(0,20))); renderHistory();}}catch{}
+  setExportLock();
   if((solVolChanged||(poolVolChanged&&enrichment.poolAddress===lastDecision.poolAddress))&&!window.__recalculating){window.__recalculating=true; calculate(false); window.__recalculating=false;}
 }
 let enrichTimer=null;
@@ -147,34 +172,36 @@ async function enrichPool(pool, token){
   if(cacheKey&&enrichCache.has(cacheKey)){const cached=enrichCache.get(cacheKey); $("historyFacts").innerHTML=cached.html; applyEnrichmentVerdict(cached); return;}
   $("historyFacts").innerHTML="<div>Loading pool OHLCV, SOL realized volatility, and Solana RPC token safety...</div>";
   const jobs=[
-    (()=>{const r=onchainRequest(`/networks/solana/pools/${a.address}/ohlcv/day?aggregate=1&limit=15`,userKey);return getJson(r.url,r.headers);})().catch(e=>({error:e.message})),
+    (()=>{const r=onchainRequest(`/networks/solana/pools/${a.address}/ohlcv/day?aggregate=1&limit=30`,userKey);return getJson(r.url,r.headers);})().catch(e=>({error:e.message})),
     (()=>{const r=coinGeckoRequest("/coins/solana/market_chart?vs_currency=usd&days=30&interval=daily",userKey);return getJson(r.url,r.headers);})().catch(e=>({error:e.message})),
-    mint?rpc("getAccountInfo",[mint,{encoding:"jsonParsed"}]).catch(e=>({error:e.message})):Promise.resolve({error:"mint unavailable"}),
-    mint?rpc("getTokenLargestAccounts",[mint]).catch(e=>({error:e.message})):Promise.resolve({error:"mint unavailable"}),
-    mint?rpc("getTokenSupply",[mint]).catch(e=>({error:e.message})):Promise.resolve({error:"mint unavailable"})
+    (async()=>{if(!mint) return [{error:"mint unavailable"},{error:"mint unavailable"},{error:"mint unavailable"}];
+      // Sequential on purpose: the public RPC rate limits parallel
+      // getTokenLargestAccounts calls, observed as HTTP 429 in live check.
+      const out=[]; for(const [method,params] of [["getAccountInfo",[mint,{encoding:"jsonParsed"}]],["getTokenLargestAccounts",[mint]],["getTokenSupply",[mint]]]){try{out.push(await rpc(method,params));}catch(e){out.push({error:e.message});}} return out;})()
   ];
-  const [ohlcv,chart,mintInfo,largest,supply]=await Promise.all(jobs);
+  const [ohlcv,chart,[mintInfo,largest,supply]]=await Promise.all(jobs);
   if(seq!==enrichSeq) return;
   const summary=ohlcvSummary(ohlcv?.data?.attributes?.ohlcv_list);
   const vol=realizedVolatilityPct(chart?.prices);
-  const info=mintInfo?.result?.value?.data?.parsed?.info||{};
-  const topAmount=Number(largest?.result?.value?.[0]?.uiAmount);
-  const supplyAmount=Number(supply?.result?.value?.uiAmount);
-  const topShare=topAmount>0&&supplyAmount>0?topAmount/supplyAmount:null;
-  const safety=tokenSafetyFlags({mintAuthority:info.mintAuthority,freezeAuthority:info.freezeAuthority,topHolderShare:topShare});
-  const safetyUnavailable=Boolean(mintInfo?.error||largest?.error||supply?.error||!mint);
+  const accountValue=mintInfo?.result?.value||null;
+  const info=accountValue?.data?.parsed?.info||{};
+  const detail=tokenSafetyDetail({accountValue,largestAccounts:largest?.result?.value,supplyUiAmount:supply?.result?.value});
+  const supplyAmount=detail.supplyUiAmount;
+  const topShare=detail.topHolderShare;
+  const safety=detail.flags;
+  const safetyUnavailable=Boolean(mintInfo?.error||largest?.error||supply?.error||!mint||!accountValue||!detail.parsed||!Array.isArray(largest?.result?.value)||supplyAmount==null);
   $("historyFacts").innerHTML=[
     summary?`<div>Pool OHLCV ${summary.days} completed days${summary.excludedPartialCandle?" (current partial daily candle excluded from averages, trend, median, and close volatility)":""}: average daily volume ${money(summary.avgDailyVolume)}, 7d average ${money(summary.avg7dVolume)}, latest ${money(summary.latestVolume)}, volume trend ${summary.volumeTrendPct==null?"n/a":summary.volumeTrendPct.toFixed(1)+"%"}, close change ${summary.closeChangePct==null?"n/a":summary.closeChangePct.toFixed(1)+"%"}, close volatility ${summary.closeVolatilityPct==null?"n/a":summary.closeVolatilityPct.toFixed(2)+"%"}, median daily volume ${money(summary.medianDailyVolume)}, volume trend last 7d vs prior 7d ${summary.volumeTrend7v7Pct==null?"n/a":summary.volumeTrend7v7Pct.toFixed(1)+"%"}. Trend uses 7 day averages of completed candles, not single candles.</div>`:`<div>Pool OHLCV unavailable${ohlcv?.error?": "+esc(ohlcv.error):""}.</div>`,
     vol!=null?`<div>SOL 30d realized daily volatility from CoinGecko market chart: ${vol.toFixed(2)}%.</div>`:`<div>SOL market chart unavailable${chart?.error?": "+esc(chart.error):""}.</div>`,
-    `<div>Solana RPC token safety: mint authority ${mintInfo?.error?"unavailable":(info.mintAuthority?"active":"none")}, freeze authority ${mintInfo?.error?"unavailable":(info.freezeAuthority?"active":"none")}, largest account share ${topShare==null?"unavailable":(topShare*100).toFixed(1)+"%"} (may include pool vaults). ${safety.length?esc(safety.join(". ")):(safetyUnavailable?"Safety data unavailable, verdict downgraded.":"No basic token safety flag from RPC.")}</div>`
+    `<div>Solana RPC token safety: mint authority ${mintInfo?.error?"unavailable":(info.mintAuthority?"active":"none")}, freeze authority ${mintInfo?.error?"unavailable":(info.freezeAuthority?"active":"none")}, largest account share ${topShare==null?"unavailable":(topShare*100).toFixed(1)+"%"}, largest 5 share ${detail.top5Share==null?"unavailable":(detail.top5Share*100).toFixed(1)+"%"}, largest 10 share ${detail.top10Share==null?"unavailable":(detail.top10Share*100).toFixed(1)+"%"} (may include pool vaults), token program ${esc(detail.programLabel)}${detail.extensionNames.length?", extensions: "+esc(detail.extensionNames.join(", ")):""}. ${safety.length?esc(safety.join(". ")):(safetyUnavailable?"Safety data unavailable, verdict downgraded.":"No basic token safety flag from RPC.")}</div>`
   ].join("");
-  const enrichment={poolAddress:a.address||null,poolVolatilityPct:summary?.closeVolatilityPct??null,ohlcv:summary,solRealizedVolatilityPct:vol,safetyFlags:safety,safetyUnavailable,topHolderShare:topShare,html:$("historyFacts").innerHTML};
+  const enrichment={poolAddress:a.address||null,poolVolatilityPct:summary?.closeVolatilityPct??null,ohlcv:summary,solRealizedVolatilityPct:vol,safetyFlags:safety,safetyUnavailable,topHolderShare:topShare,top5Share:detail.top5Share,top10Share:detail.top10Share,tokenProgram:detail.programLabel,tokenExtensions:detail.extensionNames,html:$("historyFacts").innerHTML};
   if(cacheKey) enrichCache.set(cacheKey,enrichment);
   applyEnrichmentVerdict(enrichment);
 }
 async function load(){
   $("refresh").disabled=true; $("status").textContent="Loading live sources independently"; fetchedAt=new Date().toISOString();
-  const poolReq=onchainRequest("/networks/solana/trending_pools?include=base_token,dex",userKey);
+  const poolReq=onchainRequest("/networks/solana/trending_pools?include=base_token,quote_token,dex",userKey);
   const solReq=coinGeckoRequest("/coins/markets?vs_currency=usd&ids=solana&price_change_percentage=24h,7d,30d",userKey);
   const [poolRes,solRes]=await Promise.all([
     loadSource("lp-pools-"+apiMode(),poolReq.url,poolReq.headers,(d)=>Array.isArray(d?.data)),
@@ -197,26 +224,28 @@ $("clearKey").addEventListener("click",()=>{userKey="";$("apiKey").value="";$("k
 $("refresh").addEventListener("click",load);
 $("calculate").addEventListener("click",()=>calculate(true));
 $("pool").addEventListener("change",()=>{applyFeePreset(); calculate(false);});
-$("poolSearch").addEventListener("input",()=>{renderPoolOptions();applyFeePreset();calculate(false);});
-$("copyLog").addEventListener("click",async()=>{if(!lastDecision)return;try{await navigator.clipboard.writeText(decisionSummary(lastDecision)+(lastDecision.enrichment?`\nSafety flags: ${lastDecision.enrichment.safetyUnavailable?"unavailable, unverified":((lastDecision.enrichment.safetyFlags||[]).join(", ")||"none")}. SOL realized volatility: ${lastDecision.enrichment.solRealizedVolatilityPct?.toFixed(2)??"n/a"}%. Pool OHLCV close volatility: ${lastDecision.enrichment.poolVolatilityPct?.toFixed(2)??"n/a"}%.`:"\nSafety enrichment pending."));$("copyLog").textContent="Copied";}catch{download("solana-lp-risk-log.txt",decisionSummary(lastDecision),"text/plain");$("copyLog").textContent="Downloaded log";}setTimeout(()=>$("copyLog").textContent="Copy log",1600);});
+for(const id of ["capital","risk","fee","active","days","rangeDown","rangeUp"]) $(id).addEventListener("change",()=>calculate(false));
+$("poolSearch").addEventListener("input",()=>{const before=$("pool").value;renderPoolOptions();if($("pool").value!==before)applyFeePreset();calculate(false);});
+$("copyLog").addEventListener("click",async()=>{if(!setExportLock().ready)return;try{await navigator.clipboard.writeText(decisionSummary(lastDecision)+(lastDecision.enrichment?`\nSafety flags: ${lastDecision.enrichment.safetyUnavailable?"unavailable, unverified":((lastDecision.enrichment.safetyFlags||[]).join(", ")||"none")}. SOL realized volatility: ${lastDecision.enrichment.solRealizedVolatilityPct?.toFixed(2)??"n/a"}%. Pool OHLCV close volatility: ${lastDecision.enrichment.poolVolatilityPct?.toFixed(2)??"n/a"}%.`:"\nSafety enrichment pending."));$("copyLog").textContent="Copied";}catch{download("solana-lp-risk-log.txt",decisionSummary(lastDecision),"text/plain");$("copyLog").textContent="Downloaded log";}setTimeout(()=>$("copyLog").textContent="Copy log",1600);});
 $("lookupBtn").addEventListener("click",async()=>{
   const query=$("lookup").value.trim(); if(!query) return;
   $("status").textContent="Looking up pool or token mint...";
   try{
     if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(query)) throw new Error("paste a valid Solana pool address or token mint");
-    let data=null;
+    let data=null; let searchFallback=false;
     const lookupGet=async(path)=>{const r=onchainRequest(path,userKey);return getJson(r.url,r.headers);};
-    try{const single=await lookupGet(`/networks/solana/pools/${encodeURIComponent(query)}?include=base_token,dex`); if(single?.data) data={data:[single.data],included:single.included||[]};}catch{}
-    if(!data) try{data=await lookupGet(`/networks/solana/tokens/${encodeURIComponent(query)}/pools?include=base_token,dex`);}catch{}
-    if(!data?.data?.length) data=await lookupGet(`/search/pools?query=${encodeURIComponent(query)}&network=solana&include=base_token,dex`);
-    const found=(data.data||[]).filter(p=>Number(p.attributes?.reserve_in_usd)>0);
-    if(!found.length) throw new Error("no Solana pool found for that address or mint");
+    try{const single=await lookupGet(`/networks/solana/pools/${encodeURIComponent(query)}?include=base_token,quote_token,dex`); if(single?.data) data={data:[single.data],included:single.included||[]};}catch{}
+    if(!data) try{data=await lookupGet(`/networks/solana/tokens/${encodeURIComponent(query)}/pools?include=base_token,quote_token,dex`);}catch{}
+    if(!data?.data?.length){data=await lookupGet(`/search/pools?query=${encodeURIComponent(query)}&network=solana&include=base_token,quote_token,dex`); searchFallback=true;}
     for(const item of data.included||[]){if(item.type==="token")tokenById[item.id]=item;if(item.type==="dex")dexById[item.id]=item.attributes?.name||item.id;}
+    let found=(data.data||[]).filter(p=>Number(p.attributes?.reserve_in_usd)>0);
+    if(searchFallback) found=found.filter(p=>p.attributes?.address===query||tokenById[p.relationships?.base_token?.data?.id]?.attributes?.address===query||tokenById[p.relationships?.quote_token?.data?.id]?.attributes?.address===query);
+    if(!found.length) throw new Error("no Solana pool found for that address or mint");
     pools=[...found,...pools.filter(p=>!found.some(f=>f.attributes?.address===p.attributes?.address))].slice(0,30);
-    $("poolSearch").value=""; renderPoolOptions(); const best=rankPools(found,0.0025,0.7,dexById)[0]; $("pool").value=String(best?pools.indexOf(best.pool):0); applyFeePreset(); fetchedAt=new Date().toISOString(); calculate(false);
+    $("poolSearch").value=""; renderPoolOptions(); const best=rankPools(found,0.0025,0.7,dexById)[0]; $("pool").value=String(best?pools.indexOf(best.pool):0); applyFeePreset(); fetchedAt=new Date().toISOString(); sourceNotes="lookup live"; calculate(false);
     $("status").textContent=`Lookup loaded ${found.length} pool(s) for ${query.slice(0,8)}...`;
   }catch(error){$("status").textContent=`Lookup failed: ${error.message}. No substitute pool shown.`;}
 });
-$("exportJson").addEventListener("click",()=>{if(lastDecision)download("solana-lp-risk-decision.json",JSON.stringify(lastDecision,null,2),"application/json");});
-$("exportCsv").addEventListener("click",()=>{if(lastDecision)download("solana-lp-risk-scenarios.csv",scenariosToCsv(lastDecision.scenarios,lastDecision),"text/csv");});
+$("exportJson").addEventListener("click",()=>{if(setExportLock().ready)download("solana-lp-risk-decision.json",JSON.stringify(lastDecision,(key,value)=>key==="html"?undefined:value,2),"application/json");});
+$("exportCsv").addEventListener("click",()=>{if(setExportLock().ready)download("solana-lp-risk-scenarios.csv",scenariosToCsv(lastDecision.scenarios,lastDecision),"text/csv");});
 load();

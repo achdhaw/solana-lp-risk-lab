@@ -22,3 +22,9 @@ label{display:block;color:var(--muted);margin:14px 0}input,select{width:100%;mar
 
 .keydetails{margin:14px 0;border:1px solid #dbe4f5;border-radius:14px;background:#f6f9ff;color:#16305c}.keydetails summary{cursor:pointer;padding:12px 14px;font-weight:700}.keydetails summary span{font-weight:600}
 .keybar{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:0;padding:0 14px 14px;color:#16305c}.keybar label{display:grid;gap:6px;font-size:13px;font-weight:600;color:#16305c}.keybar input{min-width:min(260px,100%);padding:9px 11px;border:1px solid #c4d3ee;border-radius:10px}.keybar small{flex-basis:100%;color:#5a6b8a}
+
+.rangeGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.verdict.paper strong{color:var(--green)}.verdict.wait strong{color:var(--amber)}.verdict.avoid strong{color:var(--red)}
+.keydetails{border-color:var(--line);background:rgba(13,27,46,.92);color:var(--text)}
+.keybar{color:var(--text)}.keybar label{color:var(--muted)}.keybar input{background:#071525;color:var(--text);border-color:var(--line)}.keybar small{color:var(--muted)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}

@@ -4,8 +4,9 @@ export function impermanentLoss(priceRatio) {
 }
 
 export function estimateFeeApr({ volume24h, reserve, feeRate, activeShare = 1 }) {
+  if ([volume24h, reserve, feeRate, activeShare].some((v) => v == null || v === "")) return null;
   const values = [volume24h, reserve, feeRate, activeShare].map(Number);
-  if (!values.every(Number.isFinite) || reserve <= 0 || volume24h < 0 || feeRate < 0 || activeShare <= 0 || activeShare > 1) return null;
+  if (!values.every(Number.isFinite) || reserve <= 0 || volume24h < 0 || feeRate < 0 || feeRate > 1 || activeShare <= 0 || activeShare > 1) return null;
   return (volume24h * feeRate * 365 * activeShare) / reserve;
 }
 
@@ -24,33 +25,36 @@ export function slippageEstimate({ tradeUsd, reserveUsd }) {
 }
 
 export function scenarioTable({ position, feeApr, days, volumeHaircut = 0 }) {
-  if (![position, feeApr, days].every(Number.isFinite) || position < 0 || days < 0) return [];
+  if (![position, days].every(Number.isFinite) || position < 0 || days < 0) return [];
+  const feeKnown = Number.isFinite(feeApr);
   const haircut = Math.min(0.95, Math.max(0, Number(volumeHaircut) || 0));
   return [-50, -30, -15, 0, 15, 30, 50, 100].map((movePct) => {
     const ratio = 1 + movePct / 100;
     const il = impermanentLoss(ratio);
     const holdValue = position * (0.5 + 0.5 * ratio);
     const lpValue = holdValue * (1 + il);
-    const volumeFactor = 1 / (1 + Math.abs(movePct) / 100); const fees = position * feeApr * (1 - haircut) * volumeFactor * days / 365;
-    return { movePct, il, holdValue, lpValue, fees, volumeFactor, netVsHold: lpValue + fees - holdValue, netVsCapital: lpValue + fees - position };
+    const volumeFactor = 1 / (1 + Math.abs(movePct) / 100); const fees = feeKnown ? position * feeApr * (1 - haircut) * volumeFactor * days / 365 : null;
+    return { movePct, il, holdValue, lpValue, fees, volumeFactor, netVsHold: lpValue + (fees ?? 0) - holdValue, netVsCapital: lpValue + (fees ?? 0) - position };
   });
 }
 
+const numOrNull = (v) => v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v);
+
 export function poolMetrics(pool, feeRate = 0.0025, activeShare = 0.7) {
   const a = pool?.attributes || {};
-  const reserve = Number(a.reserve_in_usd);
-  const volume24h = Number(a.volume_usd?.h24);
-  const change24h = Number(a.price_change_percentage?.h24);
+  const reserve = numOrNull(a.reserve_in_usd);
+  const volume24h = numOrNull(a.volume_usd?.h24);
+  const change24h = numOrNull(a.price_change_percentage?.h24);
   const txns24h = Number(a.transactions?.h24?.buys || 0) + Number(a.transactions?.h24?.sells || 0);
   const feeApr = estimateFeeApr({ volume24h, reserve, feeRate, activeShare });
   return {
-    reserve: Number.isFinite(reserve) ? reserve : null,
-    volume24h: Number.isFinite(volume24h) ? volume24h : null,
-    turnover: reserve > 0 && Number.isFinite(volume24h) ? volume24h / reserve : null,
-    change24h: Number.isFinite(change24h) ? change24h : null,
+    reserve,
+    volume24h,
+    turnover: reserve > 0 && volume24h != null ? volume24h / reserve : null,
+    change24h,
     txns24h,
-    fdv: Number(a.fdv_usd) || null,
-    marketCap: Number(a.market_cap_usd) || null,
+    fdv: numOrNull(a.fdv_usd) || null,
+    marketCap: numOrNull(a.market_cap_usd) || null,
     feeApr
   };
 }
@@ -132,62 +136,85 @@ export function breakevenDays({ position, feeApr, movePct = -30, volumeHaircut =
 export function feeSensitivity({ position, feeApr, days }) {
   return [0, 0.5, 0.75].map((haircut) => ({
     haircut,
-    fees: position * feeApr * (1 - haircut) * days / 365
+    fees: [position, feeApr, days].every(Number.isFinite) ? position * feeApr * (1 - haircut) * days / 365 : null
   }));
 }
 
 export function riskVerdict({ reserve, volume24h, position, capital, feeApr }) {
   const flags = [];
   if (!Number.isFinite(reserve) || reserve < 100000) flags.push("Reserve below USD 100,000");
-  if (reserve > 0 && volume24h / reserve > 5) flags.push("Volume is more than 5x reserve, fee estimate may be unstable");
-  if (capital > 0 && position / capital > 0.2) flags.push("Position exceeds 20% of capital");
-  if (feeApr > 2) flags.push("Fee APR above 200% is likely temporary");
-  if (feeApr < 0.05) flags.push("Fee APR below 5% may not compensate IL and costs");
+  if (reserve > 0 && Number.isFinite(volume24h) && volume24h / reserve > 5) flags.push("Volume is more than 5x reserve, fee estimate may be unstable");
+  if (capital > 0 && Number.isFinite(position) && position / capital > 0.2) flags.push("Position exceeds 20% of capital");
+  if (Number.isFinite(feeApr) && feeApr > 2) flags.push("Fee APR above 200% is likely temporary");
+  if (Number.isFinite(feeApr) && feeApr < 0.05) flags.push("Fee APR below 5% may not compensate IL and costs");
   return flags;
 }
 
-export function decisionVerdict({ flags = [], reserve, feeApr, breakeven, safetyFlags = [], safetyUnavailable = false, stablePair = false, ageHours = null, fdvReserveRatio = null, imbalanceRatio = null, ohlcvVolumeTrendPct = null, dexName = "" }) {
+export function decisionVerdict({ flags = [], reserve, feeApr, breakeven, safetyFlags = [], safetyUnavailable = false, stablePair = false, ageHours = null, fdvReserveRatio = null, imbalanceRatio = null, ohlcvVolumeTrendPct = null, dexName = "", feeTierKnown = null }) {
+  // Hard Avoid conditions win over every Wait condition, so a thin pool on a
+  // concentrated DEX is never softened to Wait and verify.
+  if (!Number.isFinite(reserve) || reserve < 50000) return { label: "Avoid for now", reason: "Reserve is too thin for a reliable paper sizing decision." };
+  if (flags.length >= 3) return { label: "Avoid for now", reason: "Multiple risk flags are active at the same time." };
   if (/orca|meteora|raydium/i.test(dexName)) return { label: "Wait and verify", reason: "This DEX commonly uses concentrated liquidity. The 50/50 full range model cannot confirm range, bin, or in-range share from the public payload." };
   if (/phoenix/i.test(dexName)) return { label: "Wait and verify", reason: "Phoenix is an orderbook venue, so the 50/50 AMM impermanent loss model does not fit this pool." };
   if (!Number.isFinite(feeApr) || feeApr <= 0) return { label: "Wait and verify", reason: "Fee APR is zero or could not be modeled from live pool data." };
-  if (!Number.isFinite(reserve) || reserve < 50000) return { label: "Avoid for now", reason: "Reserve is too thin for a reliable paper sizing decision." };
   if (safetyFlags.length) return { label: "Wait and verify", reason: `Token safety flags from Solana RPC: ${safetyFlags.join(", ")}.` };
   if (safetyUnavailable) return { label: "Wait and verify", reason: "Solana RPC token safety data is unavailable, so authority and holder concentration are unverified." };
   if (stablePair) return { label: "Wait and verify", reason: "Stable pair detected. The volatile 50/50 IL model does not fit stable pool risk." };
-  if (flags.length >= 3) return { label: "Avoid for now", reason: "Multiple risk flags are active at the same time." };
   if (feeApr > 2 || flags.length >= 2) return { label: "Wait and verify", reason: "Fee or turnover assumptions look unstable. Recheck live pool data before any separate wallet action." };
   if (Number.isFinite(ageHours) && ageHours < 48) return { label: "Wait and verify", reason: "Pool is under 48 hours old. Fee and volume history is too short to trust." };
   if (Number.isFinite(fdvReserveRatio) && fdvReserveRatio > 20) return { label: "Wait and verify", reason: "FDV is more than 20x pool reserve. Valuation is far ahead of onchain liquidity." };
   if (Number.isFinite(imbalanceRatio) && imbalanceRatio > 0.6) return { label: "Wait and verify", reason: "Buy and sell counts are heavily imbalanced in the last 24 hours." };
   if (Number.isFinite(ohlcvVolumeTrendPct) && ohlcvVolumeTrendPct < -60) return { label: "Wait and verify", reason: "Pool OHLCV volume has fallen more than 60% across the sampled window." };
   if (Number.isFinite(breakeven) && breakeven > 180) return { label: "Wait and verify", reason: "Modeled fees need more than 180 days to offset a minus 30% IL scenario." };
+  if (feeTierKnown === false) return { label: "Wait and verify", reason: "DEX fee tier is not known from the public payload. Verify the exact fee tier before trusting fee APR." };
   return { label: "Paper candidate", reason: "Risk cap, reserve, and fee assumptions pass the basic screen. This is not a trade recommendation." };
 }
 
-export function decisionSummary({ poolName, position, capital, feeApr, stressMovePct, stressDetail, verdict, fetchedAt }) {
+export function decisionSummary({ poolName, position, capital, feeApr, stressMovePct, stressDetail, verdict, fetchedAt, medianFee, concentrated, conservativeBreakevenDays, sourceStatus, dataMode }) {
   const fmtVol = (v) => v == null || !Number.isFinite(Number(v)) ? "n/a" : `${Number(v).toFixed(2)}%`;
+  const fmtApr = (v) => v == null || !Number.isFinite(Number(v)) ? "n/a" : `${(Number(v) * 100).toFixed(2)}%`;
+  const rangeText = concentrated
+    ? (concentrated.rangeDownPct != null && concentrated.rangeUpPct != null && concentrated.rangeDownPct !== concentrated.rangeUpPct
+      ? `minus ${concentrated.rangeDownPct}% to plus ${concentrated.rangeUpPct}%`
+      : `plus or minus ${concentrated.rangeUpPct ?? concentrated.rangePct}%`)
+    : "";
   return [
     `Solana LP Risk Lab decision log, ${fetchedAt}`,
     `Pool: ${poolName || "Unavailable"}`,
-    `Maximum paper position: USD ${Number(position || 0).toFixed(2)} of USD ${Number(capital || 0).toFixed(2)} capital.`,
-    `Estimated fee APR: ${(Number(feeApr || 0) * 100).toFixed(2)}%, scenario only, not a forecast.`,
+    ...(sourceStatus || dataMode ? [`Source status: ${sourceStatus || "not recorded"}. Data mode: ${dataMode || "not recorded"}.`] : []),
+    `Maximum paper position: ${Number.isFinite(Number(position)) && position != null ? `USD ${Number(position).toFixed(2)}` : "n/a"} of USD ${Number(capital || 0).toFixed(2)} capital.`,
+    `Estimated fee APR: ${fmtApr(feeApr)}, scenario only, not a forecast.`,
     `Stress move used for sizing: ${Number(stressMovePct || 0).toFixed(1)}%.`,
     ...(stressDetail ? [`Stress winning component: ${stressDetail.winningLabel}. Volatility used: ${fmtVol(stressDetail.volatilityPct)} from ${stressDetail.volatilitySource || "none"} (SOL ${fmtVol(stressDetail.solVolatilityPct)}, pool OHLCV ${fmtVol(stressDetail.poolVolatilityPct)}; the larger of the two is used).`] : []),
     `Verdict: ${verdict?.label || "Unavailable"}. ${verdict?.reason || ""}`,
+    ...(medianFee ? [`Median OHLCV fee APR check: ${fmtApr(medianFee.medianFeeApr)} from median daily volume over ${medianFee.completedDays ?? "n/a"} completed days, versus the 24h volume fee APR above. Fee APR band from daily volume quartiles: Q1 ${fmtApr(medianFee.feeAprQ1)} to Q3 ${fmtApr(medianFee.feeAprQ3)}. Conservative fee APR is the lower of median and 24h: ${fmtApr(medianFee.conservativeFeeApr)}.${Number.isFinite(conservativeBreakevenDays) ? ` Conservative breakeven versus hold after a minus 30% move at that fee APR with a 50% volume haircut: ${conservativeBreakevenDays.toFixed(1)} days.` : ""} ${medianFee.spike ? "The 24h volume looks like a spike versus the median, so the 24h fee APR is not trusted alone." : "No median versus 24h spike flag."}`] : []),
+    ...(concentrated ? [`Concentrated range scenario at ${rangeText}: capital efficiency versus full range about ${concentrated.capitalEfficiency?.toFixed(2)}x, CL impermanent loss at the stress move ${concentrated.stressIl == null ? "n/a" : (concentrated.stressIl * 100).toFixed(2) + "%"}. Scenario only, range exit stops fees, and this does not confirm the pool range or bin.`] : []),
     "Data powered by CoinGecko. On-chain data powered by GeckoTerminal. Paper only, no wallet or transaction."
   ].join("\n");
 }
 
 export function scenariosToCsv(rows, meta = {}) {
-  const esc = (v) => { const text = String(v ?? ""); const safe = /^[=+\-@]/.test(text) ? "'" + text : text; return `"${safe.replace(/"/g, '""')}"`; };
-  const head = ["pool_name","verdict","fetched_at","capital_usd","position_usd","fee_apr","stress_move_pct","stress_winning_component","volatility_source","sol_volatility_pct","pool_volatility_pct","horizon_days","move_pct","impermanent_loss","hold_value_usd","lp_value_usd","fees_usd","net_vs_hold_usd","net_vs_capital_usd","attribution"];
+  const esc = (v) => { const text = String(v ?? ""); const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text; return `"${safe.replace(/"/g, '""')}"`; };
+  const head = ["pool_name","verdict","fetched_at","capital_usd","position_usd","fee_apr","stress_move_pct","stress_winning_component","volatility_source","sol_volatility_pct","pool_volatility_pct","median_daily_volume_usd","median_fee_apr","completed_ohlcv_days","median_fee_apr_q1","median_fee_apr_q3","conservative_fee_apr","cl_range_pct","cl_range_down_pct","cl_range_up_pct","cl_il_at_stress","horizon_days","move_pct","impermanent_loss","hold_value_usd","lp_value_usd","fees_usd","net_vs_hold_usd","net_vs_capital_usd","attribution"];
   const detail = meta.stressDetail || {};
-  const lines = (rows || []).map((r) => [meta.poolName || "", meta.verdict?.label || meta.verdict || "", meta.fetchedAt || "", meta.capital ?? "", meta.position ?? "", meta.feeApr ?? "", meta.stressMovePct ?? "", detail.winningLabel || "", detail.volatilitySource || "", detail.solVolatilityPct ?? "", detail.poolVolatilityPct ?? "", meta.days ?? "", r.movePct, r.il, r.holdValue, r.lpValue, r.fees, r.netVsHold, r.netVsCapital, "Data powered by CoinGecko. On-chain data powered by GeckoTerminal."].map(esc).join(","));
+  const lines = (rows || []).map((r) => [meta.poolName || "", meta.verdict?.label || meta.verdict || "", meta.fetchedAt || "", meta.capital ?? "", meta.position ?? "", meta.feeApr ?? "", meta.stressMovePct ?? "", detail.winningLabel || "", detail.volatilitySource || "", detail.solVolatilityPct ?? "", detail.poolVolatilityPct ?? "", meta.medianFee?.medianDailyVolume ?? "", meta.medianFee?.medianFeeApr ?? "", meta.medianFee?.completedDays ?? "", meta.medianFee?.feeAprQ1 ?? "", meta.medianFee?.feeAprQ3 ?? "", meta.medianFee?.conservativeFeeApr ?? "", meta.concentrated?.rangePct ?? "", meta.concentrated?.rangeDownPct ?? "", meta.concentrated?.rangeUpPct ?? "", meta.concentrated?.stressIl ?? "", meta.days ?? "", r.movePct, r.il, r.holdValue, r.lpValue, r.fees, r.netVsHold, r.netVsCapital, "Data powered by CoinGecko. On-chain data powered by GeckoTerminal."].map(esc).join(","));
   return [head.join(","), ...lines].join("\n");
 }
 
 export function realizedVolatilityPct(prices) {
-  const values = (prices || []).map((row) => Array.isArray(row) ? Number(row[1]) : Number(row)).filter((v) => Number.isFinite(v) && v > 0);
+  const byTime = new Map();
+  const plain = [];
+  for (const row of prices || []) {
+    if (Array.isArray(row)) {
+      const ts = Number(row[0]); const value = Number(row[1]);
+      if (Number.isFinite(ts) && Number.isFinite(value) && value > 0) byTime.set(ts, value);
+    } else {
+      const value = Number(row);
+      if (Number.isFinite(value) && value > 0) plain.push(value);
+    }
+  }
+  const values = byTime.size ? [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v) : plain;
   if (values.length < 3) return null;
   const returns = [];
   for (let i = 1; i < values.length; i++) returns.push(Math.log(values[i] / values[i-1]));
@@ -195,6 +222,17 @@ export function realizedVolatilityPct(prices) {
   const variance = returns.reduce((a,b)=>a+(b-mean)**2,0) / Math.max(1, returns.length - 1);
   return Math.sqrt(variance) * 100;
 }
+
+// Linear interpolation quantile, position (n - 1) * p. Used for the OHLCV
+// daily volume quartiles behind the fee APR band.
+export function quantile(values, p) {
+  const sorted = (values || []).filter(Number.isFinite).sort((a, b) => a - b);
+  if (!sorted.length || !Number.isFinite(p)) return null;
+  const pos = Math.min(1, Math.max(0, p)) * (sorted.length - 1);
+  const lo = Math.floor(pos); const hi = Math.ceil(pos);
+  return lo === hi ? sorted[lo] : sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
 export function ohlcvSummary(list, now = Date.now()) {
   const nowMs = Number(now && typeof now === "object" ? (now.now ?? now.nowMs) : now);
   const referenceMs = Number.isFinite(nowMs) ? nowMs : Date.now();
@@ -205,36 +243,41 @@ export function ohlcvSummary(list, now = Date.now()) {
     // small synthetic timestamps in tests on the seconds scale.
     return ts > 1e11 ? ts : ts * 1000;
   };
-  const allRows = (list || [])
-    .filter((r) => Array.isArray(r) && r.length >= 6 && Number.isFinite(timestampMs(r[0])))
-    .sort((a, b) => timestampMs(a[0]) - timestampMs(b[0]));
+  // Validate per row so a bad close or volume cannot shift the volume and
+  // close arrays out of alignment, then dedupe by timestamp, last row wins.
+  const byTime = new Map();
+  for (const r of list || []) {
+    if (!Array.isArray(r) || r.length < 6) continue;
+    const ts = timestampMs(r[0]); const close = Number(r[4]); const volume = Number(r[5]);
+    if (!Number.isFinite(ts) || !Number.isFinite(close) || close <= 0 || !Number.isFinite(volume) || volume < 0) continue;
+    byTime.set(ts, { ts, close, volume });
+  }
+  const allRows = [...byTime.values()].sort((a, b) => a.ts - b.ts);
   // A daily candle is partial until its full UTC day interval has ended.
-  // Exclude it from every average, trend, median, close change, and the
-  // pool close volatility, because its volume and close are not final.
-  const rows = allRows.filter((r) => timestampMs(r[0]) + 86400000 <= referenceMs);
+  // Exclude it from every average, trend, median, quartile, close change,
+  // and the pool close volatility, because its volume and close are not final.
+  const rows = allRows.filter((r) => r.ts + 86400000 <= referenceMs);
   const excludedPartialCandle = rows.length < allRows.length;
   if (!rows.length) return null;
-  const volumes = rows.map((r) => Number(r[5])).filter(Number.isFinite);
-  const closes = rows.map((r) => Number(r[4])).filter((v) => Number.isFinite(v) && v > 0);
-  const sortedVolumes = [...volumes].sort((a, b) => a - b);
-  const medianDailyVolume = !sortedVolumes.length ? null
-    : sortedVolumes.length % 2
-      ? sortedVolumes[Math.floor(sortedVolumes.length / 2)]
-      : (sortedVolumes[sortedVolumes.length / 2 - 1] + sortedVolumes[sortedVolumes.length / 2]) / 2;
+  const volumes = rows.map((r) => r.volume);
+  const closes = rows.map((r) => r.close);
   return {
     days: rows.length,
     completedDays: rows.length,
     excludedPartialCandle,
-    avgDailyVolume: volumes.reduce((a,b)=>a+b,0) / Math.max(1, volumes.length),
-    avg7dVolume: volumes.slice(-7).reduce((a,b)=>a+b,0) / Math.max(1, volumes.slice(-7).length),
+    avgDailyVolume: volumes.reduce((a,b)=>a+b,0) / volumes.length,
+    avg7dVolume: volumes.slice(-7).reduce((a,b)=>a+b,0) / volumes.slice(-7).length,
     latestVolume: volumes.at(-1) ?? null,
     volumeTrendPct: volumes.length > 1 && volumes[0] > 0 ? (volumes.at(-1) / volumes[0] - 1) * 100 : null,
-    medianDailyVolume,
+    medianDailyVolume: quantile(volumes, 0.5),
+    volumeQ1: quantile(volumes, 0.25),
+    volumeQ3: quantile(volumes, 0.75),
     volumeTrend7v7Pct: (() => { const last7 = volumes.slice(-7); const prev7 = volumes.slice(-14, -7); if (last7.length < 7 || prev7.length < 7) return null; const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length; return avg(prev7) > 0 ? (avg(last7) / avg(prev7) - 1) * 100 : null; })(),
     closeChangePct: closes.length > 1 ? (closes.at(-1) / closes[0] - 1) * 100 : null,
     closeVolatilityPct: realizedVolatilityPct(closes)
   };
 }
+
 export const DEX_FEE_PRESETS = [
   [/orca/i, 0.30, "Orca common tier assumption"],
   [/raydium/i, 0.25, "Raydium common tier assumption"],
@@ -252,4 +295,210 @@ export function tokenSafetyFlags({ mintAuthority, freezeAuthority, topHolderShar
   if (freezeAuthority) flags.push("Freeze authority active");
   if (Number.isFinite(topHolderShare) && topHolderShare > 0.3) flags.push("Largest token account above 30% of supply");
   return flags;
+}
+
+// Concentrated liquidity scenario model. The user picks a hypothetical
+// range, symmetric plus or minus rangePct, or asymmetric minus
+// rangeDownPct to plus rangeUpPct around the entry relative price, so
+// lower = 1 - down/100 and upper = 1 + up/100. Values follow the standard
+// constant product concentrated position amounts. This is a scenario for a
+// hypothetical range the user picks. It does not read the pool range, bin,
+// or tick from the public payload, and it never upgrades a verdict by itself.
+export function concentratedRange(rangeDownPct, rangeUpPct) {
+  const down = Number(rangeDownPct);
+  const up = rangeUpPct == null ? down : Number(rangeUpPct);
+  if (!Number.isFinite(down) || down < 1 || down > 90) return null;
+  if (!Number.isFinite(up) || up < 1 || up > 300) return null;
+  return { rangePct: down, rangeDownPct: down, rangeUpPct: up, lower: 1 - down / 100, upper: 1 + up / 100 };
+}
+
+export function concentratedCapitalEfficiency(rangeDownPct, rangeUpPct) {
+  const range = concentratedRange(rangeDownPct, rangeUpPct);
+  if (!range) return null;
+  // Same liquidity L: full range capital at entry price 1 is 2 normalized
+  // units, concentrated capital is x0 + y0 from the entry amounts below.
+  const capital = (1 - 1 / Math.sqrt(range.upper)) + (1 - Math.sqrt(range.lower));
+  return capital > 0 ? 2 / capital : null;
+}
+
+export function concentratedValues(priceRatio, rangeDownPct, rangeUpPct) {
+  const range = concentratedRange(rangeDownPct, rangeUpPct);
+  const r = Number(priceRatio);
+  if (!range || !Number.isFinite(r) || r <= 0) return null;
+  const { lower: a, upper: b } = range;
+  const x0 = 1 - 1 / Math.sqrt(b);
+  const y0 = 1 - Math.sqrt(a);
+  const entryValue = x0 + y0;
+  const holdValue = r * x0 + y0;
+  let lpValue;
+  if (r <= a) lpValue = r * (1 / Math.sqrt(a) - 1 / Math.sqrt(b));
+  else if (r >= b) lpValue = Math.sqrt(b) - Math.sqrt(a);
+  else lpValue = 2 * Math.sqrt(r) - r / Math.sqrt(b) - Math.sqrt(a);
+  return {
+    priceRatio: r,
+    inRange: r > a && r < b,
+    entryValue,
+    holdValue: holdValue / entryValue,
+    lpValue: lpValue / entryValue,
+    il: Math.abs(lpValue / holdValue - 1) < 1e-12 ? 0 : lpValue / holdValue - 1
+  };
+}
+
+export function concentratedImpermanentLoss(priceRatio, rangeDownPct, rangeUpPct) {
+  return concentratedValues(priceRatio, rangeDownPct, rangeUpPct)?.il ?? null;
+}
+
+// Fee APR the position would need over the horizon to offset CL loss versus
+// hold, assuming it stays in range and earns for the whole horizon. If the
+// end price is out of range this is a lower bound only, because fees stop
+// after range exit at an unknown time on the path.
+export function concentratedScenario({ position, feeApr, days, rangePct, rangeDownPct, rangeUpPct, stressMovePct } = {}) {
+  const down = rangeDownPct ?? rangePct;
+  const up = rangeUpPct ?? rangePct;
+  const range = concentratedRange(down, up);
+  if (!range || ![position, days].every(Number.isFinite) || position <= 0 || days <= 0) return null;
+  const rows = [-50, -30, -15, 0, 15, 30, 50, 100].map((movePct) => {
+    const ratio = 1 + movePct / 100;
+    const cl = concentratedValues(ratio, down, up);
+    const holdValue = position * cl.holdValue;
+    const lpValue = position * cl.lpValue;
+    const lossVsHold = Math.max(0, holdValue - lpValue);
+    return {
+      movePct,
+      inRange: cl.inRange,
+      ilFull: impermanentLoss(ratio),
+      ilCl: cl.il,
+      holdValue,
+      lpValue,
+      lossVsHold,
+      neededFeeApr: lossVsHold / (position * days / 365)
+    };
+  });
+  const stress = Number.isFinite(Number(stressMovePct))
+    ? concentratedValues(1 + Number(stressMovePct) / 100, down, up)
+    : null;
+  return {
+    rangePct: range.rangePct,
+    rangeDownPct: range.rangeDownPct,
+    rangeUpPct: range.rangeUpPct,
+    lower: range.lower,
+    upper: range.upper,
+    capitalEfficiency: concentratedCapitalEfficiency(down, up),
+    feeAprScenario: Number.isFinite(Number(feeApr)) ? Number(feeApr) : null,
+    stressIl: stress?.il ?? null,
+    stressInRange: stress?.inRange ?? null,
+    rows
+  };
+}
+
+// Fee APR from median completed day OHLCV volume next to the 24h figure.
+// A spike flag needs at least 7 completed days so a short sample cannot
+// downgrade a pool on noise.
+export function medianFeeAprComparison({ medianDailyVolume, volumeQ1, volumeQ3, volume24h, reserve, feeRate, activeShare = 1, completedDays } = {}) {
+  const medianFeeApr = estimateFeeApr({ volume24h: medianDailyVolume, reserve, feeRate, activeShare });
+  const feeApr24h = estimateFeeApr({ volume24h, reserve, feeRate, activeShare });
+  const days = Number.isFinite(Number(completedDays)) ? Number(completedDays) : null;
+  const ratio = medianFeeApr != null && feeApr24h > 0 ? medianFeeApr / feeApr24h : null;
+  return {
+    medianDailyVolume: medianDailyVolume == null || !Number.isFinite(Number(medianDailyVolume)) ? null : Number(medianDailyVolume),
+    volumeQ1: volumeQ1 == null || !Number.isFinite(Number(volumeQ1)) ? null : Number(volumeQ1),
+    volumeQ3: volumeQ3 == null || !Number.isFinite(Number(volumeQ3)) ? null : Number(volumeQ3),
+    feeAprQ1: estimateFeeApr({ volume24h: volumeQ1, reserve, feeRate, activeShare }),
+    feeAprQ3: estimateFeeApr({ volume24h: volumeQ3, reserve, feeRate, activeShare }),
+    completedDays: days,
+    medianFeeApr,
+    feeApr24h,
+    ratio,
+    spike: Boolean(ratio != null && ratio < 0.5 && days != null && days >= 7),
+    conservativeFeeApr: medianFeeApr == null ? feeApr24h : (feeApr24h == null ? medianFeeApr : Math.min(medianFeeApr, feeApr24h))
+  };
+}
+
+// Exports and copy stay locked until OHLCV, volatility, and RPC safety
+// enrichment has finished, because enrichment can change the stress move,
+// the position size, and the verdict.
+export function exportReadiness(decision) {
+  if (!decision) return { ready: false, reason: "No decision yet. Load a pool first." };
+  if (decision.enrichmentPending) return { ready: false, reason: "Enrichment pending: pool OHLCV, volatility, and Solana RPC safety checks must finish before copy or export, because they can change sizing and verdict." };
+  return { ready: true, reason: "Enrichment complete. Copy and export match the displayed decision." };
+}
+
+// Enrichment findings can only move a Paper candidate down to Wait and
+// verify. They must never soften an Avoid for now verdict.
+export function applyEnrichmentDowngrade(verdict, reasons = []) {
+  const active = (reasons || []).filter(Boolean);
+  if (!active.length || verdict?.label !== "Paper candidate") return verdict;
+  return { label: "Wait and verify", reason: active[0] };
+}
+
+export const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+export const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+
+// Pure parser for Solana RPC getAccountInfo jsonParsed, getTokenLargestAccounts,
+// and getTokenSupply results. Defensive about extension shapes: unknown
+// shapes are listed by name only and never treated as safe or unsafe alone.
+// RPC uiAmount can be null for very large amounts. Fall back to
+// uiAmountString, then to raw amount over 10^decimals, instead of reading
+// null as zero.
+export function parseUiAmount(row) {
+  if (row == null) return null;
+  if (typeof row === "number" || typeof row === "string") return numOrNull(row);
+  if (row.uiAmount != null && Number.isFinite(Number(row.uiAmount))) return Number(row.uiAmount);
+  if (row.uiAmountString != null && row.uiAmountString !== "" && Number.isFinite(Number(row.uiAmountString))) return Number(row.uiAmountString);
+  const amount = Number(row.amount); const decimals = Number(row.decimals);
+  if (Number.isFinite(amount) && Number.isFinite(decimals) && decimals >= 0) return amount / 10 ** decimals;
+  return null;
+}
+
+export function tokenSafetyDetail({ accountValue, largestAccounts, supplyUiAmount } = {}) {
+  const info = accountValue?.data?.parsed?.info || null;
+  const owner = accountValue?.owner || null;
+  const programLabel = owner === TOKEN_PROGRAM_ID ? "SPL Token"
+    : owner === TOKEN_2022_PROGRAM_ID ? "Token-2022"
+    : owner ? "Unrecognized token program" : "Unavailable";
+  const amounts = (largestAccounts || [])
+    .map((row) => parseUiAmount(row))
+    .filter((v) => Number.isFinite(v) && v >= 0)
+    .sort((a, b) => b - a);
+  const supply = parseUiAmount(supplyUiAmount);
+  const share = (n) => supply > 0 && amounts.length ? amounts.slice(0, n).reduce((a, b) => a + b, 0) / supply : null;
+  const topHolderShare = share(1);
+  const top5Share = share(5);
+  const top10Share = share(10);
+  const extensions = Array.isArray(info?.extensions) ? info.extensions : [];
+  const extensionNames = extensions.map((e) => typeof e === "string" ? e : e?.extension).filter(Boolean);
+  const extState = (name) => extensions.find((e) => (typeof e === "string" ? e : e?.extension) === name)?.state || {};
+  const flags = tokenSafetyFlags({
+    mintAuthority: info?.mintAuthority,
+    freezeAuthority: info?.freezeAuthority,
+    topHolderShare
+  });
+  if (owner && programLabel === "Unrecognized token program") flags.push("Mint owned by an unrecognized token program");
+  if (Number.isFinite(top5Share) && top5Share > 0.5) flags.push("Largest 5 token accounts above 50% of supply (may include pool vaults)");
+  if (Number.isFinite(top10Share) && top10Share > 0.8) flags.push("Largest 10 token accounts above 80% of supply (may include pool vaults)");
+  if (info && info.isInitialized === false) flags.push("Token mint is not initialized");
+  if (extensionNames.includes("permanentDelegate") && extState("permanentDelegate").delegate) flags.push("Token-2022 permanent delegate set");
+  if (extensionNames.includes("transferHook") && extState("transferHook").programId) flags.push("Token-2022 transfer hook set");
+  if (extensionNames.includes("defaultAccountState") && extState("defaultAccountState").accountState === "frozen") flags.push("Token-2022 default account state is frozen");
+  if (extensionNames.includes("mintCloseAuthority") && extState("mintCloseAuthority").closeAuthority) flags.push("Token-2022 mint close authority set");
+  if (extensionNames.includes("transferFeeConfig")) flags.push("Token-2022 transfer fee extension present");
+  if (extensionNames.includes("nonTransferable")) flags.push("Token-2022 non-transferable extension present");
+  if (extensionNames.includes("pausableConfig") && (extState("pausableConfig").authority || extState("pausableConfig").paused)) flags.push("Token-2022 pausable config set, transfers can be paused");
+  if (extensionNames.includes("scaledUiAmountConfig")) flags.push("Token-2022 scaled UI amount extension present, displayed amounts can change");
+  if (extensionNames.includes("confidentialTransferMint")) flags.push("Token-2022 confidential transfer extension present, holder amounts are not fully public");
+  if (Number.isFinite(supply) && supply <= 0) flags.push("Token supply is zero");
+  return {
+    parsed: Boolean(info),
+    programLabel,
+    owner,
+    mintAuthority: info?.mintAuthority ?? null,
+    freezeAuthority: info?.freezeAuthority ?? null,
+    decimals: numOrNull(info?.decimals),
+    supplyUiAmount: supply,
+    extensionNames,
+    topHolderShare,
+    top5Share,
+    top10Share,
+    flags
+  };
 }
