@@ -13,7 +13,7 @@ Live app or demo:
 https://achdhaw.github.io/solana-lp-risk-lab/
 
 Demo video:
-https://x.com/DhannyWaluyo/status/2131266733164081293
+https://youtu.be/s3i58_lwcQw
 The local source file is docs/assets/demo-video.mp4, showing Public mode, no key. The entry was submitted on Superteam on 2026-12-11 and shows Edit Submission.
 
 How CoinGecko API is used:
@@ -26,6 +26,6 @@ Team X handle:
 @DhannyWaluyo
 
 Notes for reviewers:
-Static site, no build step, no embedded API key. Public mode needs no key. Optional Pro mode uses a visitor supplied CoinGecko Pro key held in tab memory only, sent as a header, never stored or exported. Run node --test tests/*.test.js for the 25 unit tests. The optional Pro key panel is collapsed by default. Screenshots predate the latest UI calibration, so regenerating them from the current build is the top visual upgrade before the deadline. Demo video on X: https://x.com/DhannyWaluyo/status/2131266733164081293 . The entry was submitted on Superteam on 2026-12-11 and shows Edit Submission. Dated live checks are in examples/live-check-20261210.md and examples/live-check-20261211.md, the second validated server side with hackathon Analyst access. Research and paper only, not financial advice.
+Static site, no build step, no embedded API key. Public mode needs no key. Optional Pro mode uses a visitor supplied CoinGecko Pro key held in tab memory only, sent as a header, never stored or exported. Run node --test tests/*.test.js for the 25 unit tests. The optional Pro key panel is collapsed by default. The 3 screenshots were regenerated on 2026-12-11 from the current build in Public mode with no key, showing the four column chart rows, collapsed key panel, and stress winning component. The narrated demo video is on YouTube and the Superteam demo field points to it. Narrated demo video on YouTube: https://youtu.be/s3i58_lwcQw . The entry was submitted on Superteam on 2026-12-11 and shows Edit Submission. Dated live checks are in examples/live-check-20261210.md and examples/live-check-20261211.md, the second validated server side with hackathon Analyst access. Research and paper only, not financial advice.
 
 
