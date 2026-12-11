@@ -5,7 +5,7 @@ Long Tail Trading and Financial Markets entry. Solana LP Risk Lab loads live Sol
 > Repository: https://github.com/achdhaw/solana-lp-risk-lab
 > Live app: https://achdhaw.github.io/solana-lp-risk-lab/
 >
-> The screenshots and the 30 second demo video in `docs/assets/` show Public mode, no key. They are not Analyst mode captures. The separate server side Analyst validation is recorded in `examples/live-check-20261211.md`. The screenshots predate the latest UI calibration (four column chart rows, collapsed optional key panel, and stress winning component display), so they are an upgrade candidate from the current build before the deadline. Demo video on X: https://x.com/DhannyWaluyo/status/2131266733164081293 . The entry was submitted on Superteam on 2026-12-11 and shows Edit Submission.
+> The screenshots and the narrated demo video in `docs/assets/` show Public mode, no key. They are not Analyst mode captures. The separate server side Analyst validation is recorded in `examples/live-check-20261211.md`. The 3 screenshots were regenerated on 2026-12-11 from the current local build in Public mode with no key, data fetched 2026-12-11T07:50:23.419Z, and show the four column chart rows, collapsed optional key panel, and stress winning component display. The narrated demo video was published on YouTube and the Superteam demo field was updated to that link on 2026-12-11. Narrated demo video on YouTube: https://youtu.be/s3i58_lwcQw . The entry was submitted on Superteam on 2026-12-11 and shows Edit Submission.
 
 ![Solana LP Risk Lab overview](docs/assets/screenshot-1-overview.png)
 ![Decision log and scenarios](docs/assets/screenshot-2-decision.png)
@@ -17,7 +17,7 @@ Built for the Long Tail hackathon in December 2026 as a new project for this tra
 
 Live app: https://achdhaw.github.io/solana-lp-risk-lab/ from the public repository https://github.com/achdhaw/solana-lp-risk-lab.
 
-Video file: `docs/assets/demo-video.mp4` in this repository, under 3 minutes, showing Public mode, no key. Demo video on X: https://x.com/DhannyWaluyo/status/2131266733164081293 . The entry was submitted on Superteam on 2026-12-11 and shows Edit Submission.
+Video file: `docs/assets/demo-video.mp4` in this repository, under 3 minutes, showing Public mode, no key. Narrated demo video on YouTube: https://youtu.be/s3i58_lwcQw . The entry was submitted on Superteam on 2026-12-11 and shows Edit Submission.
 
 Run locally:
 
