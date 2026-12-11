@@ -108,3 +108,54 @@ test("core verdict downgrades concentrated and orderbook DEX pools",()=>{
   assert.equal(decisionVerdict({...base,dexName:"Phoenix"}).label,"Wait and verify");
   assert.equal(decisionVerdict({...base,dexName:"PumpSwap"}).label,"Paper candidate");
 });
+
+import { stressMoveDetail } from "../src/core.js";
+test("ohlcv summary excludes the current partial daily candle",()=>{
+  const day=86400;
+  const start=Date.UTC(2026,11,1)/1000;
+  const rows=Array.from({length:14},(_,i)=>[start+i*day,1,2,1,100+i,(i+1)*100]);
+  // Current partial candle on 2026-12-15 with tiny volume and a wild close.
+  rows.push([start+14*day,1,2,1,10000,1]);
+  const now=Date.UTC(2026,11,15,12,0,0);
+  const s=ohlcvSummary(rows,now);
+  assert.equal(s.days,14);
+  assert.equal(s.excludedPartialCandle,true);
+  assert.equal(s.latestVolume,1400);
+  assert.equal(s.avgDailyVolume,750);
+  assert.equal(s.medianDailyVolume,750);
+  assert.equal(s.volumeTrend7v7Pct,((1100)/(400)-1)*100);
+  assert.ok(Math.abs(s.closeChangePct-13)<1e-9);
+  assert.ok(s.closeVolatilityPct<5);
+  // Only a partial candle means no completed summary yet.
+  assert.equal(ohlcvSummary([[start+14*day,1,2,1,100,500]],now),null);
+});
+test("ohlcv median averages the two middle values for an even count",()=>{
+  const s=ohlcvSummary([[1,1,2,1,100,400],[2,1,2,1,100,100],[3,1,2,1,100,300],[4,1,2,1,100,200]]);
+  assert.equal(s.medianDailyVolume,250);
+  const odd=ohlcvSummary([[1,1,2,1,100,400],[2,1,2,1,100,100],[3,1,2,1,100,300]]);
+  assert.equal(odd.medianDailyVolume,300);
+});
+test("stress uses the larger of SOL and pool volatility and names the winner",()=>{
+  const poolWins=stressMoveDetail({solChange7dPct:2,poolChange24hPct:3,realizedVolatilityPct:4,poolVolatilityPct:9});
+  assert.equal(poolWins.volatilityPct,9);
+  assert.equal(poolWins.volatilitySource,"pool OHLCV close volatility");
+  assert.equal(poolWins.winningComponent,"volatilityPct");
+  assert.match(poolWins.winningLabel,/pool OHLCV/);
+  assert.ok(Math.abs(poolWins.stressMovePct-(-(9*Math.sqrt(7)*2)))<1e-9);
+  assert.equal(stressMoveForPool({solChange7dPct:2,poolChange24hPct:3,realizedVolatilityPct:4,poolVolatilityPct:9}),poolWins.stressMovePct);
+  const solWins=stressMoveDetail({solChange7dPct:2,poolChange24hPct:3,realizedVolatilityPct:8,poolVolatilityPct:5});
+  assert.equal(solWins.volatilityPct,8);
+  assert.equal(solWins.volatilitySource,"SOL 30d realized volatility");
+  const poolMoveWins=stressMoveDetail({solChange7dPct:2,poolChange24hPct:25,realizedVolatilityPct:4,poolVolatilityPct:6});
+  assert.equal(poolMoveWins.winningComponent,"pool24hPct");
+  assert.equal(poolMoveWins.stressMovePct,-50);
+});
+test("exports name the stress winning component and both volatilities",()=>{
+  const detail=stressMoveDetail({solChange7dPct:2,poolChange24hPct:3,realizedVolatilityPct:4,poolVolatilityPct:9});
+  const summary=decisionSummary({poolName:"X / SOL",position:10,capital:1000,feeApr:0.2,stressMovePct:detail.stressMovePct,stressDetail:detail,verdict:{label:"Wait and verify",reason:"Check."},fetchedAt:"2026-12-11"});
+  assert.match(summary,/Stress winning component:/);
+  assert.match(summary,/pool OHLCV close volatility/);
+  const csv=scenariosToCsv(scenarioTable({position:100,feeApr:0.2,days:30}),{stressDetail:detail,stressMovePct:detail.stressMovePct});
+  assert.match(csv,/stress_winning_component,volatility_source,sol_volatility_pct,pool_volatility_pct/);
+  assert.match(csv,/pool OHLCV close volatility/);
+});
