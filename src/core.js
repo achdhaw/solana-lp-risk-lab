@@ -4,15 +4,16 @@ export function impermanentLoss(priceRatio) {
 }
 
 export function estimateFeeApr({ volume24h, reserve, feeRate, activeShare = 1 }) {
-  if ([volume24h, reserve, feeRate, activeShare].some((v) => v == null || v === "")) return null;
+  if ([volume24h, reserve, feeRate, activeShare].some((v) => v == null || v === "" || typeof v === "boolean")) return null;
   const values = [volume24h, reserve, feeRate, activeShare].map(Number);
   if (!values.every(Number.isFinite) || reserve <= 0 || volume24h < 0 || feeRate < 0 || feeRate > 1 || activeShare <= 0 || activeShare > 1) return null;
   return (volume24h * feeRate * 365 * activeShare) / reserve;
 }
 
 export function maxPositionByRisk({ capital, riskBudgetPct, stressMovePct, ilAtStress }) {
+  if ([capital, riskBudgetPct, stressMovePct, ilAtStress].some((v) => v == null || v === "" || typeof v === "boolean")) return null;
   const values = [capital, riskBudgetPct, stressMovePct, ilAtStress].map(Number);
-  if (!values.every(Number.isFinite) || capital <= 0 || riskBudgetPct <= 0) return null;
+  if (!values.every(Number.isFinite) || capital <= 0 || riskBudgetPct <= 0 || riskBudgetPct > 100) return null;
   const lossRate = Math.min(0.95, Math.abs(stressMovePct) / 100 * 0.5 + Math.abs(ilAtStress));
   if (lossRate <= 0) return capital;
   return Math.min(capital, (capital * riskBudgetPct / 100) / lossRate);
@@ -26,7 +27,7 @@ export function slippageEstimate({ tradeUsd, reserveUsd }) {
 
 export function scenarioTable({ position, feeApr, days, volumeHaircut = 0 }) {
   if (![position, days].every(Number.isFinite) || position < 0 || days < 0) return [];
-  const feeKnown = Number.isFinite(feeApr);
+  const feeKnown = Number.isFinite(feeApr) && feeApr >= 0;
   const haircut = Math.min(0.95, Math.max(0, Number(volumeHaircut) || 0));
   return [-50, -30, -15, 0, 15, 30, 50, 100].map((movePct) => {
     const ratio = 1 + movePct / 100;
@@ -124,9 +125,11 @@ export function stressMoveForPool(input = {}) {
 }
 
 export function breakevenDays({ position, feeApr, movePct = -30, volumeHaircut = 0.5 }) {
-  if (![position, feeApr].every(Number.isFinite) || position <= 0 || feeApr <= 0) return null;
+  if (![position, feeApr, movePct].every(Number.isFinite) || position <= 0 || feeApr <= 0) return null;
   const ratio = 1 + movePct / 100;
-  const il = Math.abs(impermanentLoss(ratio));
+  const ilRaw = impermanentLoss(ratio);
+  if (ilRaw == null) return null;
+  const il = Math.abs(ilRaw);
   const holdValue = position * (0.5 + 0.5 * ratio);
   const lossVsHold = holdValue * il;
   const dailyFees = position * feeApr * (1 - Math.min(0.95, Math.max(0, Number(volumeHaircut) || 0))) / 365;
@@ -134,9 +137,10 @@ export function breakevenDays({ position, feeApr, movePct = -30, volumeHaircut =
 }
 
 export function feeSensitivity({ position, feeApr, days }) {
+  const valid = [position, feeApr, days].every(Number.isFinite) && position >= 0 && feeApr >= 0 && days >= 0;
   return [0, 0.5, 0.75].map((haircut) => ({
     haircut,
-    fees: [position, feeApr, days].every(Number.isFinite) ? position * feeApr * (1 - haircut) * days / 365 : null
+    fees: valid ? position * feeApr * (1 - haircut) * days / 365 : null
   }));
 }
 
@@ -262,20 +266,49 @@ export function ohlcvSummary(list, now = Date.now()) {
   if (!rows.length) return null;
   const volumes = rows.map((r) => r.volume);
   const closes = rows.map((r) => r.close);
+  // Daily candles must be consecutive. A gap is disclosed as missingDays,
+  // and window statistics that assume consecutive days (7d average, 7v7
+  // trend, close volatility) only use consecutive trailing candles or
+  // consecutive close pairs, so a missing day cannot silently stretch a
+  // one day return or a 7 day window across a longer span.
+  const DAY_MS = 86400000;
+  let missingDays = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const steps = Math.round((rows[i].ts - rows[i - 1].ts) / DAY_MS);
+    if (steps > 1) missingDays += steps - 1;
+  }
+  const trailingConsecutive = (count) => {
+    if (rows.length < count) return null;
+    const tail = rows.slice(-count);
+    for (let i = 1; i < tail.length; i++) if (tail[i].ts - tail[i - 1].ts !== DAY_MS) return null;
+    return tail;
+  };
+  const last7 = trailingConsecutive(7);
+  const last14 = trailingConsecutive(14);
+  const consecutiveReturns = [];
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i].ts - rows[i - 1].ts === DAY_MS) consecutiveReturns.push(Math.log(rows[i].close / rows[i - 1].close));
+  }
+  const closeVolatilityPct = consecutiveReturns.length < 2 ? null : (() => {
+    const mean = consecutiveReturns.reduce((a, b) => a + b, 0) / consecutiveReturns.length;
+    const variance = consecutiveReturns.reduce((a, b) => a + (b - mean) ** 2, 0) / (consecutiveReturns.length - 1);
+    return Math.sqrt(variance) * 100;
+  })();
   return {
     days: rows.length,
     completedDays: rows.length,
     excludedPartialCandle,
+    missingDays,
     avgDailyVolume: volumes.reduce((a,b)=>a+b,0) / volumes.length,
-    avg7dVolume: volumes.slice(-7).reduce((a,b)=>a+b,0) / volumes.slice(-7).length,
+    avg7dVolume: last7 ? last7.reduce((a, r) => a + r.volume, 0) / 7 : null,
     latestVolume: volumes.at(-1) ?? null,
     volumeTrendPct: volumes.length > 1 && volumes[0] > 0 ? (volumes.at(-1) / volumes[0] - 1) * 100 : null,
     medianDailyVolume: quantile(volumes, 0.5),
     volumeQ1: quantile(volumes, 0.25),
     volumeQ3: quantile(volumes, 0.75),
-    volumeTrend7v7Pct: (() => { const last7 = volumes.slice(-7); const prev7 = volumes.slice(-14, -7); if (last7.length < 7 || prev7.length < 7) return null; const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length; return avg(prev7) > 0 ? (avg(last7) / avg(prev7) - 1) * 100 : null; })(),
+    volumeTrend7v7Pct: (() => { if (!last14) return null; const avg = (xs) => xs.reduce((a, r) => a + r.volume, 0) / xs.length; const prev7 = last14.slice(0, 7); const recent7 = last14.slice(7); return avg(prev7) > 0 ? (avg(recent7) / avg(prev7) - 1) * 100 : null; })(),
     closeChangePct: closes.length > 1 ? (closes.at(-1) / closes[0] - 1) * 100 : null,
-    closeVolatilityPct: realizedVolatilityPct(closes)
+    closeVolatilityPct
   };
 }
 
@@ -514,13 +547,17 @@ export function tokenSafetyDetail({ accountValue, largestAccounts, supplyUiAmoun
 }
 
 // Limited historical validation, walk forward over completed daily OHLCV
-// candles. For each day after a lookback window, the fee estimate uses only
-// the median volume of the prior lookback days, then compares it with the
-// fee implied by that day actual volume. No future candle enters a
-// prediction. This checks whether the median fee assumption was conservative
-// in this window. It is not a profit backtest: reserve is held at the
-// current value because reserve history is not in the public payload, fee
-// tier and active share are user assumptions, and range, bin, in-range
+// candles. For each day after a lookback window, fee estimates use only
+// prior days, then compare with the fee implied by that day actual volume.
+// No future candle enters a prediction. Four estimators the UI actually
+// shows are scored on the same predicted days: prior day volume (the 24h
+// volume fee APR proxy), prior lookback median volume, prior lookback Q1
+// volume, and the lower of median and prior day (the conservative fee APR
+// analogue). Only predicted days whose lookback window and target day are
+// consecutive daily candles count, so a missing candle cannot stretch a
+// lookback across a gap. It is not a profit backtest: reserve is held at
+// the current value because reserve history is not in the public payload,
+// fee tier and active share are user assumptions, and range, bin, in-range
 // share, rewards, gas, and taxes are outside the model.
 export function historicalLpValidation({ candles, reserveUsd, feeRate, activeShare = 0.7, positionUsd, lookbackDays = 7, now = Date.now() } = {}) {
   const limits = [
@@ -548,9 +585,16 @@ export function historicalLpValidation({ candles, reserveUsd, feeRate, activeSha
     byTime.set(ts, { ts, close, volume });
   }
   const rows = [...byTime.values()].sort((a, b) => a.ts - b.ts).filter((r) => r.ts + 86400000 <= referenceMs);
+  const DAY_MS = 86400000;
+  let missingDays = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const steps = Math.round((rows[i].ts - rows[i - 1].ts) / DAY_MS);
+    if (steps > 1) missingDays += steps - 1;
+  }
   const insufficient = (reason) => ({
     verdict: "insufficient history", reason, completedDays: rows.length, lookbackDays: lookback,
-    predictedDays: 0, medianAbsPctError: null, meanBiasPct: null, conservativeHitRate: null,
+    predictedDays: 0, missingDays, zeroRealizedDays: null, estimators: null,
+    medianAbsPctError: null, meanBiasPct: null, conservativeHitRate: null,
     totalPredictedFeesUsd: null, totalRealizedFeesUsd: null, priceRatio: null,
     impermanentLoss: null, netVsHoldUsd: null, limits
   });
@@ -558,38 +602,86 @@ export function historicalLpValidation({ candles, reserveUsd, feeRate, activeSha
   if (rows.length < lookback + 7) return insufficient(`need at least ${lookback + 7} completed days for ${lookback} lookback days plus 7 predicted days`);
   const poolShare = position / (reserve + position);
   const feeForVolume = (volume) => poolShare * volume * rate * shareActive;
+  const estimatorKeys = ["priorDay", "priorMedian", "priorQ1", "minMedianPriorDay"];
+  const estimatorRuns = Object.fromEntries(estimatorKeys.map((key) => [key, { errors: [], biases: [], atOrBelow: 0, halfAtOrBelow: 0, totalPredicted: 0 }]));
   const errors = [];
   const biases = [];
   let conservativeHits = 0;
   let totalPredicted = 0;
   let totalRealized = 0;
   let predictedDays = 0;
+  let zeroRealizedDays = 0;
+  let firstPredictedIndex = null;
   for (let i = lookback; i < rows.length; i++) {
+    // The lookback window plus the target day must be consecutive daily
+    // candles. A gap anywhere in that span disqualifies the prediction
+    // instead of silently treating distant candles as adjacent days.
+    let consecutive = true;
+    for (let j = i - lookback + 1; j <= i; j++) {
+      if (rows[j].ts - rows[j - 1].ts !== DAY_MS) { consecutive = false; break; }
+    }
+    if (!consecutive) continue;
     const priorVolumes = rows.slice(i - lookback, i).map((r) => r.volume);
-    const predicted = feeForVolume(quantile(priorVolumes, 0.5));
+    const medianVolume = quantile(priorVolumes, 0.5);
+    const priorDayVolume = rows[i - 1].volume;
+    const predictedVolumes = {
+      priorDay: priorDayVolume,
+      priorMedian: medianVolume,
+      priorQ1: quantile(priorVolumes, 0.25),
+      minMedianPriorDay: Math.min(medianVolume, priorDayVolume)
+    };
+    const predicted = feeForVolume(medianVolume);
     const realized = feeForVolume(rows[i].volume);
     totalPredicted += predicted;
     totalRealized += realized;
     predictedDays += 1;
+    if (firstPredictedIndex == null) firstPredictedIndex = i;
+    if (realized === 0) zeroRealizedDays += 1;
     if (predicted * 0.5 <= realized) conservativeHits += 1;
     if (realized > 0) {
       errors.push(Math.abs(predicted - realized) / realized);
       biases.push((predicted - realized) / realized);
     }
+    for (const key of estimatorKeys) {
+      const run = estimatorRuns[key];
+      const estimate = feeForVolume(predictedVolumes[key]);
+      run.totalPredicted += estimate;
+      if (estimate <= realized) run.atOrBelow += 1;
+      if (estimate * 0.5 <= realized) run.halfAtOrBelow += 1;
+      if (realized > 0) {
+        run.errors.push(Math.abs(estimate - realized) / realized);
+        run.biases.push((estimate - realized) / realized);
+      }
+    }
   }
-  const startClose = rows[lookback - 1].close;
+  if (predictedDays < 7) return insufficient(`only ${predictedDays} predicted days have a consecutive ${lookback} day lookback window, need at least 7 (${missingDays} missing daily candles in the sample)`);
+  const startClose = rows[firstPredictedIndex - 1].close;
   const endClose = rows.at(-1).close;
   const priceRatio = endClose / startClose;
   const il = impermanentLoss(priceRatio);
   const holdValue = position * (1 + priceRatio) / 2;
   const lpValue = position * Math.sqrt(priceRatio);
   const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d;
+  const estimators = Object.fromEntries(estimatorKeys.map((key) => {
+    const run = estimatorRuns[key];
+    return [key, {
+      medianAbsPctError: run.errors.length ? round(quantile(run.errors, 0.5) * 100, 2) : null,
+      meanBiasPct: run.biases.length ? round((run.biases.reduce((a, b) => a + b, 0) / run.biases.length) * 100, 2) : null,
+      atOrBelowRate: round(run.atOrBelow / predictedDays, 4),
+      halfAtOrBelowRate: round(run.halfAtOrBelow / predictedDays, 4),
+      totalPredictedFeesUsd: round(run.totalPredicted, 2),
+      totalRatio: totalRealized > 0 ? round(run.totalPredicted / totalRealized, 4) : null
+    }];
+  }));
   return {
     verdict: "limited walk forward fee check, not a profit backtest",
     reason: null,
     completedDays: rows.length,
     lookbackDays: lookback,
     predictedDays,
+    missingDays,
+    zeroRealizedDays,
+    estimators,
     medianAbsPctError: errors.length ? round(quantile(errors, 0.5) * 100, 2) : null,
     meanBiasPct: biases.length ? round((biases.reduce((a, b) => a + b, 0) / biases.length) * 100, 2) : null,
     conservativeHitRate: round(conservativeHits / predictedDays, 4),
@@ -606,5 +698,9 @@ export function historicalValidationLine(validation) {
   if (validation.verdict === "insufficient history") {
     return `Historical validation: insufficient history (${validation.completedDays} completed days, ${validation.reason}). No backtest claim is made.`;
   }
-  return `Historical validation, limited walk forward fee check over ${validation.predictedDays} predicted days after ${validation.lookbackDays} lookback days: median absolute fee error ${validation.medianAbsPctError}%, mean bias ${validation.meanBiasPct}%, conservative estimate at or below realized on ${Math.round(validation.conservativeHitRate * 100)}% of days, model implied fees USD ${validation.totalRealizedFeesUsd} versus predicted USD ${validation.totalPredictedFeesUsd}, price ratio ${validation.priceRatio}, IL ${validation.impermanentLoss == null ? "n/a" : (validation.impermanentLoss * 100).toFixed(2) + "%"}, net versus hold USD ${validation.netVsHoldUsd}. Reserve held at current value, fee tier and active share assumed, range and rewards excluded. Not a profit backtest and not a forecast.`;
+  const est = validation.estimators;
+  const estimatorText = est ? ` Estimator comparison on the same days, median absolute error and estimate at or below realized: prior day volume (24h fee APR proxy) ${est.priorDay.medianAbsPctError}% and ${Math.round(est.priorDay.atOrBelowRate * 100)}%, prior median ${est.priorMedian.medianAbsPctError}% and ${Math.round(est.priorMedian.atOrBelowRate * 100)}%, prior Q1 ${est.priorQ1.medianAbsPctError}% and ${Math.round(est.priorQ1.atOrBelowRate * 100)}%, lower of median and prior day (conservative fee APR analogue) ${est.minMedianPriorDay.medianAbsPctError}% and ${Math.round(est.minMedianPriorDay.atOrBelowRate * 100)}%.` : "";
+  const gapText = validation.missingDays ? ` ${validation.missingDays} missing daily candles were excluded from prediction windows.` : "";
+  const zeroText = validation.zeroRealizedDays ? ` ${validation.zeroRealizedDays} predicted days had zero realized volume and are excluded from percentage error and bias, which would otherwise divide by zero.` : "";
+  return `Historical validation, limited walk forward fee check over ${validation.predictedDays} predicted days after ${validation.lookbackDays} lookback days: median absolute fee error ${validation.medianAbsPctError}%, mean bias ${validation.meanBiasPct}%, conservative estimate at or below realized on ${Math.round(validation.conservativeHitRate * 100)}% of days, model implied fees USD ${validation.totalRealizedFeesUsd} versus predicted USD ${validation.totalPredictedFeesUsd}, price ratio ${validation.priceRatio}, IL ${validation.impermanentLoss == null ? "n/a" : (validation.impermanentLoss * 100).toFixed(2) + "%"}, net versus hold USD ${validation.netVsHoldUsd}.${estimatorText}${gapText}${zeroText} Reserve held at current value, fee tier and active share assumed, range and rewards excluded. Not a profit backtest and not a forecast.`;
 }
