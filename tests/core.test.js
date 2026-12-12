@@ -75,8 +75,13 @@ test("fee zero verdict waits",()=>{
 });
 
 test("ohlcv ascending order latest is last candle",()=>{
-  const s=ohlcvSummary([[1,1,2,1,100,1000],[2,1,2,1,110,2000],[3,1,2,1,121,3000]]);
-  assert.equal(s.latestVolume,3000); assert.equal(s.volumeTrendPct,200); assert.ok(Math.abs(s.closeChangePct-21)<1e-9); assert.equal(s.avg7dVolume,2000);
+  const start=Date.UTC(2026,11,1)/1000, day=86400;
+  const s=ohlcvSummary([[start,1,2,1,100,1000],[start+day,1,2,1,110,2000],[start+2*day,1,2,1,121,3000]]);
+  assert.equal(s.latestVolume,3000); assert.equal(s.volumeTrendPct,200); assert.ok(Math.abs(s.closeChangePct-21)<1e-9);
+  // A 7 day average needs 7 consecutive completed days, 3 days stay null.
+  assert.equal(s.avg7dVolume,null); assert.equal(s.missingDays,0);
+  const week=ohlcvSummary(Array.from({length:7},(_,i)=>[start+i*day,1,2,1,100,(i+1)*1000]));
+  assert.equal(week.avg7dVolume,4000);
 });
 
 test("verdict downgrades young pool, fdv gap, imbalance, ohlcv drop",()=>{
@@ -97,7 +102,8 @@ test("csv carries pool metadata, verdict, timestamp, net vs capital, attribution
   assert.match(csv,/Data powered by CoinGecko/);
 });
 test("ohlcv summary median and 7v7 trend use averages",()=>{
-  const rows=Array.from({length:14},(_,i)=>[i+1,1,2,1,100+i,i<7?100:200]);
+  const start=Date.UTC(2026,10,1)/1000, day=86400;
+  const rows=Array.from({length:14},(_,i)=>[start+i*day,1,2,1,100+i,i<7?100:200]);
   const s=ohlcvSummary(rows);
   assert.equal(s.volumeTrend7v7Pct,100);
   assert.ok(s.medianDailyVolume>=100);
@@ -354,4 +360,24 @@ test("token program ids match canonical Solana program addresses",()=>{
   });
   assert.equal(detail.programLabel,"SPL Token");
   assert.deepEqual(detail.flags,[]);
+});
+test("fee guards reject invalid moves and negative fee inputs instead of zero filling",()=>{
+  assert.equal(breakevenDays({position:1000,feeApr:0.5,movePct:-100}),null);
+  assert.equal(breakevenDays({position:1000,feeApr:0.5,movePct:-150}),null);
+  assert.equal(breakevenDays({position:1000,feeApr:0.5,movePct:NaN}),null);
+  assert.equal(feeSensitivity({position:-1000,feeApr:0.5,days:30})[0].fees,null);
+  assert.equal(feeSensitivity({position:1000,feeApr:-0.5,days:30})[0].fees,null);
+  assert.equal(scenarioTable({position:1000,feeApr:-0.5,days:30})[3].fees,null);
+  assert.equal(maxPositionByRisk({capital:10000,riskBudgetPct:2,stressMovePct:-30,ilAtStress:null}),null);
+  assert.equal(maxPositionByRisk({capital:10000,riskBudgetPct:150,stressMovePct:-30,ilAtStress:-0.02}),null);
+  assert.equal(estimateFeeApr({volume24h:true,reserve:1000000,feeRate:0.0025}),null);
+});
+test("ohlcv gap is disclosed and breaks consecutive window statistics",()=>{
+  const start=Date.UTC(2026,10,1)/1000, day=86400;
+  const rows=Array.from({length:14},(_,i)=>[start+(i<7?i:i+3)*day,1,2,1,100,i<7?100:200]);
+  const s=ohlcvSummary(rows,(start+30*day)*1000);
+  assert.equal(s.missingDays,3);
+  assert.equal(s.volumeTrend7v7Pct,null);
+  assert.equal(s.avg7dVolume,200);
+  assert.equal(s.medianDailyVolume,150);
 });

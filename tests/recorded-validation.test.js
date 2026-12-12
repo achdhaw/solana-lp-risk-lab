@@ -79,3 +79,26 @@ test("error metrics are scale invariant, USD totals scale with assumptions", () 
   assert.equal(doubled.conservativeHitRate, base.conservativeHitRate);
   assert.ok(Math.abs(doubled.totalRealizedFeesUsd - base.totalRealizedFeesUsd * 2) < 0.02);
 });
+
+test("recorded estimator comparison recomputes the published table", () => {
+  // Same recorded candles, same 22 predicted days at lookback 7. The prior
+  // day estimator is the 24h volume fee APR proxy the UI headlines, prior
+  // Q1 is the quartile band low end, and minMedianPriorDay mirrors the
+  // conservative fee APR. Numbers are pinned so the docs table cannot drift.
+  const expected = {
+    "WETH / SOL": { priorDay: [37.8, 0.4545, 1.0014], priorQ1: [31.83, 0.6818, 0.5701], minMedianPriorDay: [43.56, 0.5909, 0.6589] },
+    "CASH / USDC": { priorDay: [69.14, 0.5, 0.9129], priorQ1: [62.1, 0.7273, 0.3961], minMedianPriorDay: [65.87, 0.6364, 0.4396] },
+    "CATE / SOL": { priorDay: [25.01, 0.3636, 1.0224], priorQ1: [43.85, 0.5455, 0.702], minMedianPriorDay: [23.46, 0.5, 0.8214] }
+  };
+  for (const pool of data.pools) {
+    const v = run(pool, 7);
+    assert.equal(v.missingDays, 0, pool.name);
+    assert.equal(v.zeroRealizedDays, 0, pool.name);
+    assert.equal(v.estimators.priorMedian.medianAbsPctError, v.medianAbsPctError, pool.name);
+    for (const [key, [err, below, ratio]] of Object.entries(expected[pool.name])) {
+      assert.equal(v.estimators[key].medianAbsPctError, err, pool.name + " " + key);
+      assert.equal(v.estimators[key].atOrBelowRate, below, pool.name + " " + key);
+      assert.equal(v.estimators[key].totalRatio, ratio, pool.name + " " + key);
+    }
+  }
+});

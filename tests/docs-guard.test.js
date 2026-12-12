@@ -42,3 +42,16 @@ test("docs contain no long dash", () => {
     assert.ok(!text.includes("\u2014"), name);
   }
 });
+
+test("test count and estimator validation wording stay in sync across docs", () => {
+  const counts = Object.entries(docs).map(([name, text]) => {
+    const match = text.match(/(\d+) (?:unit )?tests/);
+    assert.ok(match, name + " states a test count");
+    return match[1];
+  });
+  assert.deepEqual([...new Set(counts)], [counts[0]], "one test count across README, checklist, and form");
+  for (const [name, text] of Object.entries(docs)) {
+    assert.match(text, /estimator comparison/i, name);
+    assert.match(text, /prior day/i, name);
+  }
+});

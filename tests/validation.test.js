@@ -69,3 +69,44 @@ test("decision summary carries the validation line with limits", () => {
   assert.match(text, /Historical validation, limited walk forward/);
   assert.match(text, /Reserve held at current value/);
 });
+
+test("estimator comparison scores every UI estimator on the same days", () => {
+  const v = historicalLpValidation({ ...base, candles: candles(20, () => 1000000) });
+  for (const key of ["priorDay", "priorMedian", "priorQ1", "minMedianPriorDay"]) {
+    assert.equal(v.estimators[key].medianAbsPctError, 0, key);
+    assert.equal(v.estimators[key].atOrBelowRate, 1, key);
+    assert.equal(v.estimators[key].totalRatio, 1, key);
+  }
+  assert.equal(v.missingDays, 0);
+  assert.equal(v.zeroRealizedDays, 0);
+  assert.match(historicalValidationLine(v), /Estimator comparison on the same days/);
+  assert.match(historicalValidationLine(v), /prior day volume \(24h fee APR proxy\)/);
+});
+
+test("a candle gap disqualifies prediction windows instead of stretching them", () => {
+  const gapped = Array.from({ length: 20 }, (_, i) => {
+    const day = i < 10 ? i : i + 10;
+    return [BASE + day * DAY, 100, 100, 100, 100, 1000000];
+  });
+  const v = historicalLpValidation({ ...base, candles: gapped, now: (BASE + 40 * DAY) * 1000 });
+  assert.equal(v.verdict, "insufficient history");
+  assert.equal(v.missingDays, 10);
+  assert.match(v.reason, /consecutive 7 day lookback/);
+  // Same gap inside a longer sample: predictions resume after the gap,
+  // but fewer than the gapless count, and the gap is disclosed.
+  const longer = Array.from({ length: 30 }, (_, i) => {
+    const day = i < 5 ? i : i + 3;
+    return [BASE + day * DAY, 100, 100, 100, 100, 1000000];
+  });
+  const w = historicalLpValidation({ ...base, candles: longer, now: (BASE + 40 * DAY) * 1000 });
+  assert.equal(w.missingDays, 3);
+  assert.ok(w.predictedDays >= 7 && w.predictedDays < 23, "gap windows excluded, got " + w.predictedDays);
+  assert.match(historicalValidationLine(w), /3 missing daily candles/);
+});
+
+test("zero realized volume days are counted and excluded from percentage error", () => {
+  const v = historicalLpValidation({ ...base, candles: candles(20, (i) => (i % 2 ? 0 : 1000000)) });
+  assert.ok(v.zeroRealizedDays > 0);
+  assert.ok(Number.isFinite(v.medianAbsPctError));
+  assert.match(historicalValidationLine(v), /zero realized volume/);
+});
