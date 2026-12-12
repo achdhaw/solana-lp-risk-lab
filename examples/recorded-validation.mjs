@@ -38,6 +38,12 @@ for (const pool of data.pools) {
       `il ${v.impermanentLoss}`,
       `netVsHoldUsd ${v.netVsHoldUsd}`
     ].join(" | "));
+    if (v.estimators) {
+      for (const [key, label] of [["priorDay", "prior day volume, 24h fee APR proxy"], ["priorMedian", "prior median volume"], ["priorQ1", "prior Q1 volume"], ["minMedianPriorDay", "lower of median and prior day, conservative fee APR analogue"]]) {
+        const e = v.estimators[key];
+        console.log(`  estimator ${label} | medianAbsError ${e.medianAbsPctError}% | meanBias ${e.meanBiasPct}% | atOrBelowRate ${e.atOrBelowRate} | halfAtOrBelowRate ${e.halfAtOrBelowRate} | totalPredictedFeesUsd ${e.totalPredictedFeesUsd} | totalRatio ${e.totalRatio}`);
+      }
+    }
   }
 }
 console.log("Fee tier and active share are assumptions, reserve held at fetch time value, range and rewards excluded. Error, bias, and hit rate are unchanged if fee rate, active share, or position scale up or down, because predicted and realized fees scale together. Only the USD totals scale. Not a profit backtest and not a forecast.");

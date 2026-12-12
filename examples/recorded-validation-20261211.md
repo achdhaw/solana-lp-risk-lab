@@ -28,6 +28,27 @@ This replaces the fixture as the headline historical evidence. The fixture in `e
 
 A longer lookback helped two pools and hurt one. With 15 predicted days that difference is not evidence that 14 days is better in general.
 
+## Estimator comparison, same recorded days, lookback 7, 22 predicted days
+
+The median estimator above is only one of the numbers the app shows. This table scores every fee estimator the UI presents on the identical predicted days and realized fees: prior day volume is the proxy for the headline 24h volume fee APR, prior median and prior Q1 are the median fee APR and the low end of its quartile band, and the lower of median and prior day mirrors the conservative fee APR. At or below rate is how often the estimate stayed at or below the model implied realized fee. Total ratio is predicted fee total divided by model implied realized fee total. Recompute with `node examples/recorded-validation.mjs`, values pinned by `tests/recorded-validation.test.js`.
+
+| Pool | Estimator | Median abs fee error | Mean bias | Estimate at or below realized | Total ratio |
+|---|---|---:|---:|---:|---:|
+| WETH / SOL | Prior day volume | 37.80% | +21.18% | 45.45% of days | 1.0014 |
+| WETH / SOL | Prior median volume | 58.17% | +27.26% | 40.91% of days | 0.8476 |
+| WETH / SOL | Prior Q1 volume | 31.83% | -11.60% | 68.18% of days | 0.5701 |
+| WETH / SOL | Lower of median and prior day | 43.56% | -0.32% | 59.09% of days | 0.6589 |
+| CASH / USDC | Prior day volume | 69.14% | +69.95% | 50.00% of days | 0.9129 |
+| CASH / USDC | Prior median volume | 68.31% | +41.37% | 54.55% of days | 0.5411 |
+| CASH / USDC | Prior Q1 volume | 62.10% | +5.37% | 72.73% of days | 0.3961 |
+| CASH / USDC | Lower of median and prior day | 65.87% | -2.92% | 63.64% of days | 0.4396 |
+| CATE / SOL | Prior day volume | 25.01% | +20.77% | 36.36% of days | 1.0224 |
+| CATE / SOL | Prior median volume | 55.16% | +37.17% | 36.36% of days | 1.0210 |
+| CATE / SOL | Prior Q1 volume | 43.85% | -4.73% | 54.55% of days | 0.7020 |
+| CATE / SOL | Lower of median and prior day | 23.46% | +4.84% | 50.00% of days | 0.8214 |
+
+Reading the comparison honestly: the prior day estimator had lower median absolute error than the median estimator on two of three pools, so the headline 24h fee APR is not obviously worse than the median check in this window, and neither is accurate in absolute terms. Q1 was at or below realized most often on every pool, but its total ratio of 0.40 to 0.70 shows it is systematically low rather than well calibrated. The lower of median and prior day had mean bias closest to zero on all three pools. Three trending pools in one 30 day window cannot rank estimators in general, so no verdict threshold or displayed estimator changed because of this table. It exists so a reviewer can see the headline number was validated too, not only the conservative one. Prediction windows must be consecutive daily candles, missing candles are disclosed and disqualify windows that span them, and zero realized volume days are counted and excluded from percentage error. This recorded sample has no missing or zero volume days.
+
 ## Reading these numbers honestly
 
 - The median volume fee estimate is noisy. Median absolute daily error was 55% to 68% at lookback 7 on these three pools. That is the main finding, and it is why the app shows a quartile band, a conservative fee APR, and haircut sensitivity instead of one fee number.
